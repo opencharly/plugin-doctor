@@ -71,3 +71,5 @@ charly-doctor-skill:
     name: charly-doctor
     family: core
     owner: plugin-doctor
+    triggers:
+      - "`charly doctor` / host health / dependency check / hardware or GPU detection diagnosis"
