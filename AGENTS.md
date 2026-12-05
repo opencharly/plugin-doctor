@@ -5,7 +5,8 @@ Standalone plugin repo owning the externalized `charly doctor` command
 preflight hook. The plugin is a Go module at `candy/plugin-doctor/` (module path
 `github.com/opencharly/plugin-doctor/candy/plugin-doctor`); the root `charly.yml`
 declares `discover: candy` (so the repo is a project and its candy is scanned)
-plus the `check-doctor-local` R10 witness bed.
+plus the `check-doctor-local` host witness bed and the
+`check-doctor-packaged-pod` package-installed bed.
 
 Canonical files:
 
@@ -23,8 +24,10 @@ Canonical files:
   device / distro tables.
 - `candy/plugin-doctor/schema/doctor.cue` — the self-contained `#DoctorPlugin`.
 - `charly.yml` — the root project manifest. Its top-level keys are `discover:`
-  (the `candy` scan) plus the `check-doctor-app` template and the
-  `check-doctor-local` disposable local bed (the R10 witness).
+  (the `candy` scan) plus the `check-doctor-app` template, the
+  `check-doctor-local` disposable local bed (the host witness), and the
+  `check-doctor-packaged` support image + `check-doctor-packaged-pod` bed (the
+  package-installed `--packaged` witness).
 - `.github/workflows/tag-on-merge.yml` — the CalVer tag at every merge commit.
 - `README.md` — user overview only; never agent guidance.
 
@@ -49,8 +52,15 @@ Canonical files:
 - The merge gate is the **org-wide** `charly/pr-validator` (required check
   `validate / validate`, defined in `opencharly/.github`); this repo has **no**
   per-repo candy gate.
-- The R10 witness is the `check-doctor-local` disposable local bed (declared in
+- The host witness is the `check-doctor-local` disposable local bed (declared in
   `charly.yml`): `charly doctor` exits 0 and prints the host-dependency report.
+- The package-installed witness is `check-doctor-packaged-pod`: its support image
+  installs the PUBLISHED charly Arch package (real `pacman -Qi charly` metadata)
+  and builds this worktree's out-of-process plugin, and the bed proves
+  `plugin-doctor --packaged` reads the package's real declared depends and finds
+  every one installed. A packaged charly binary itself runs `charly doctor`
+  in-proc (compiled-in), so the `--packaged` flag reaches the packaged binary
+  only after charly pins this plugin — the consumer install-test leg.
 
 ## Modify this repo
 

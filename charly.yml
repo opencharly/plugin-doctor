@@ -42,3 +42,117 @@ check-doctor-local:
               command:
                 command: ${CHARLY_BIN} doctor
                 in_container: false
+
+# ---------------------------------------------------------------------------
+# The live success path the unit fake cannot prove.
+#
+# doctor is compiled into the charly binary (charly/charly.yml compiled_plugins), so a PACKAGED
+# charly dispatches `charly doctor` in-proc and cannot yet reach this worktree's `--packaged`
+# flag: the consumer leg (charly pins this plugin, releases, and the four pinned distro
+# install-tests switch to `charly doctor --packaged`) is what runs the packaged binary WITH the
+# mode. Until that pin moves, the mode's own boundary is still provable live: this image installs
+# the PUBLISHED charly Arch package (real `pacman -Qi charly` metadata + real declared depends)
+# and builds the out-of-process doctor plugin FROM THIS WORKTREE, and the bed below runs that
+# binary's `--packaged` against the real package manager — the same runDoctorCLI path the
+# compiled-in placement calls.
+# ---------------------------------------------------------------------------
+# The build steps live in a CANDY composed into the image (the `charly-dev` pattern): an
+# image entity's own plan is baked for the check run, while a composed candy's plan emits the
+# Containerfile steps. This candy is declared at the repo root so `copy:` resolves against it.
+check-doctor-packaged-setup:
+    candy:
+        description: >-
+            Builds the check-doctor-packaged support image's payload: the PUBLISHED charly Arch
+            package (real `pacman -Qi charly` metadata) and the out-of-process doctor plugin
+            compiled from THIS worktree.
+        plan:
+            - run: add the signed charly Arch repo and install the published charly package
+              command: |
+                  set -eux
+                  pacman-key --init
+                  pacman-key --populate archlinux
+                  pacman -Sy --noconfirm --needed curl gnupg
+                  curl -fsSL -o /tmp/charly.gpg https://opencharly.github.io/charly-arch/charly.gpg
+                  pacman-key --add /tmp/charly.gpg
+                  KEYID=$(gpg --with-colons --import-options show-only --import /tmp/charly.gpg | awk -F: '/^pub/{print $5}')
+                  test -n "$KEYID"
+                  pacman-key --lsign-key "$KEYID"
+                  printf '[charly]\nServer = https://opencharly.github.io/charly-arch/amd64\nSigLevel = Required DatabaseOptional\n' >> /etc/pacman.conf
+                  pacman -Sy --noconfirm
+                  pacman -S --noconfirm charly
+            - run: copy this worktree's doctor plugin module into the image
+              copy: candy/plugin-doctor
+              to: /src/plugin-doctor
+            - run: build the out-of-process doctor plugin binary from the copied source
+              command: |
+                  set -eux
+                  pacman -S --noconfirm --needed go
+                  cd /src/plugin-doctor
+                  go build -o /usr/local/bin/plugin-doctor ./cmd/serve
+              cache:
+                  - /root/go/pkg/mod
+                  - /root/.cache/go-build
+            - run: run the packaged mode against the installed package (build-context transcript)
+              command: |
+                  set -eux
+                  echo '--- packaged dependency transcript ---'
+                  /usr/local/bin/plugin-doctor --packaged
+                  echo '--- packaged dependency transcript end ---'
+            - check: the published charly package and the local doctor plugin are installed
+              id: packaged-setup
+              exit_status: 0
+              context:
+                  - build
+              command: |
+                  pacman -Qi charly >/dev/null
+                  test -x /usr/local/bin/plugin-doctor
+check-doctor-packaged:
+    candy:
+        # The official Arch base digest-pinned (no :latest), the same image distro-arch's `arch`
+        # entity composes — referenced directly so this repo needs no distro-arch namespace import.
+        base: quay.io/archlinux/archlinux:base-20260719.0.558306
+        build:
+            - pac
+        distro:
+            - arch
+        description: >-
+            Disposable support image for the check-doctor-packaged-pod R10 bed. It installs the
+            published charly Arch package from its signed repo (real declared depends in
+            `pacman -Qi charly`) and builds the out-of-process doctor plugin from this worktree, so
+            the bed runs the new `--packaged` mode against a real package-installed target instead
+            of a fake package manager.
+        candy:
+            - check-doctor-packaged-setup
+check-doctor-packaged-pod:
+    pod:
+        image: check-doctor-packaged
+        disposable: true
+        lifecycle: dev
+        description: >-
+            Live success proof of the `--packaged` mode against a REAL package-installed charly: the
+            support image installs the published Arch package, so `pacman -Qi charly` carries the
+            artifact's own declared depends, and the out-of-process plugin built from this worktree
+            probes every one through the real package manager. The bed asserts the package metadata
+            is real and the mode reports the whole declared set installed with exit 0 — the live
+            boundary the unit `execCommand` fake cannot prove.
+        plan:
+            - check: >-
+                the installed charly package's real metadata is read and --packaged reports every
+                declared dependency installed
+              id: packaged-live
+              exit_status: 0
+              stdout:
+                  - contains: 'PACMAN-QI-OK'
+                  - contains: 'Packaged Dependencies'
+                  - contains: 'glibc -- installed'
+                  - contains: 'podman -- installed'
+                  - contains: 'gocryptfs -- installed'
+                  - contains: 'PACKAGED-MODE-OK'
+              context:
+                  - runtime
+              command: |
+                  set -eu
+                  pacman -Qi charly | grep -E '^(Name|Version|Depends On)'
+                  pacman -Qi charly | grep -q '^Depends On' && echo PACMAN-QI-OK
+                  /usr/local/bin/plugin-doctor --packaged
+                  echo PACKAGED-MODE-OK
