@@ -3,6 +3,7 @@ package doctor
 import (
 	"context"
 	"fmt"
+	osexec "os/exec"
 	"testing"
 )
 
@@ -20,7 +21,7 @@ func TestParseDepends(t *testing.T) {
 		{
 			name:   "rpm",
 			family: "fedora",
-			out:    "rpmlib(CompressedFileNames) <= 3.0.1-1\n/usr/bin/sh\npodman >= 4.0\nskopeo\n",
+			out:    "rpmlib(CompressedFileNames) <= 3.0.1-1\n/usr/bin/sh\nlibc.so.6()(64bit)\nlibc.so.6(GLIBC_2.34)(64bit)\nrtld(GNU_HASH)\npodman >= 4.0\nskopeo\n",
 			want:   []string{"podman", "skopeo"},
 		},
 		{
@@ -91,5 +92,38 @@ func TestPackagedDependencyChecksUnknownFamily(t *testing.T) {
 	}
 	if groups[0].Checks[0].Status != CheckWarning {
 		t.Errorf("status = %d, want CheckWarning for a distro with no package-manager query", groups[0].Checks[0].Status)
+	}
+}
+
+func TestPackagedFailure(t *testing.T) {
+	if err := packagedFailure(packagedDependencyChecks(context.Background(), Distro{ID: "plan9"})); err == nil {
+		t.Fatal("an unreadable package metadata must fail the packaged mode")
+	}
+	ok := []CheckGroup{{Name: "ok", Required: true, Checks: []DoctorCheckResult{{Name: "glibc", Status: CheckOK}}}}
+	if err := packagedFailure(ok); err != nil {
+		t.Fatalf("a fully installed dependency set must pass, got %v", err)
+	}
+}
+
+// TestPackagedDependencyChecksLivePacman runs the REAL boundary: pacman on this host. When the
+// charly package is not installed, the mode must report the metadata warning; when it is, the
+// checks must be the declared depends, not that warning.
+func TestPackagedDependencyChecksLivePacman(t *testing.T) {
+	if _, err := osexec.LookPath("pacman"); err != nil {
+		t.Skip("no pacman on this host")
+	}
+	groups := packagedDependencyChecks(context.Background(), Distro{ID: "arch", Manager: "pacman -S"})
+	if len(groups) != 1 || len(groups[0].Checks) == 0 {
+		t.Fatalf("packagedDependencyChecks = %+v, want one group with checks", groups)
+	}
+	_, qerr := osexec.Command("pacman", "-Qi", "charly").CombinedOutput()
+	if qerr != nil {
+		if groups[0].Checks[0].Status != CheckWarning {
+			t.Fatalf("charly is not installed as a package: want the metadata warning, got %+v", groups[0].Checks[0])
+		}
+		return
+	}
+	if groups[0].Checks[0].Name == "charly package metadata" {
+		t.Fatal("charly is installed as a package: want its depends, got the metadata warning")
 	}
 }

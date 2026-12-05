@@ -173,11 +173,20 @@ func runDoctorCLI(ctx context.Context, exec *sdk.Executor, args []string) error 
 		return err
 	}
 	if *packaged {
-		for _, g := range groups {
-			for _, ch := range g.Checks {
-				if ch.Status == CheckMissing {
-					return fmt.Errorf("the charly package's declared dependencies are missing")
-				}
+		if err := packagedFailure(groups); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// packagedFailure returns an error when any packaged-dependency check is not OK — a missing
+// dependency, or package metadata that could not be read (the mode's primary target condition).
+func packagedFailure(groups []CheckGroup) error {
+	for _, g := range groups {
+		for _, ch := range g.Checks {
+			if ch.Status != CheckOK {
+				return fmt.Errorf("the charly package's declared dependencies are not verified: %s", ch.Name)
 			}
 		}
 	}
@@ -305,7 +314,9 @@ func parseDepends(family, out string) []string {
 	case "fedora", "rhel":
 		for line := range strings.SplitSeq(out, "\n") {
 			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "rpmlib(") || strings.HasPrefix(line, "/") || strings.HasPrefix(line, "config(") {
+			// Skip the capability provides (`libc.so.6()(64bit)`, `rtld(GNU_HASH)`,
+			// `rpmlib(...)`) and the file deps: they are not package names to probe with rpm -q.
+			if line == "" || strings.Contains(line, "(") || strings.HasPrefix(line, "/") {
 				continue
 			}
 			for field := range strings.FieldsSeq(line) {
