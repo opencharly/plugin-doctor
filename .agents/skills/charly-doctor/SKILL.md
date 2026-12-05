@@ -17,7 +17,34 @@ description: |-
 ```bash
 charly doctor              # Human-readable output
 charly doctor --json       # Machine-readable JSON (DoctorOutput struct)
+charly doctor --packaged   # Only the installed charly package's declared depends
 ```
+
+## Package-Installed Verification (`--packaged`)
+
+`charly doctor --packaged` reads the INSTALLED charly package's declared depends from the host
+package manager (`pacman -Qi`, `rpm -qR`, `dpkg -s`, `apk info -R`) and probes each with the
+family's installed-check (`pacman -Q`, `rpm -q`, `dpkg -s`, `apk info -e`). Every declared
+dependency must be installed: the mode exits non-zero on a missing dependency and on unreadable
+package metadata. It is the packaging install-tests' check — the shipped artifact's own depends,
+not the container's host capabilities (GPU, `/dev/kvm`, fuse, secret backend, tunnels, gvproxy).
+The packaged report renders ONLY the packaged-dependency group: no hardware/capability section,
+and the JSON output omits `hardware`. A change to the mode keeps that scope tested:
+`TestPackagedReportOmitsHardware` asserts the hardware section and its strings are absent, with a
+control proving the full report still renders them, and `TestDoctorOutputJSONOmitsNilHardware`
+proves the JSON key is absent.
+
+**The live witness is the package-installed bed, not a unit fake.** `check-doctor-packaged-pod`
+builds a support image that installs the published charly Arch package from its signed repo and
+compiles the plugin from this worktree, then runs the mode against the real `pacman`. A change to
+the mode's success path is proven by that bed (`charly check run check-doctor-packaged-pod`); the
+unit tests over the `execCommand` fake cover only the parsers, and a gate that stops at them has
+not exercised the boundary.
+
+A packaged charly binary dispatches `charly doctor` through the compiled-in provider, so an
+out-of-tree checkout's `--packaged` flag reaches a packaged binary only after charly pins the
+plugin that carries it; until then the bed runs the out-of-process plugin binary built from the
+worktree.
 
 ## Check Groups
 

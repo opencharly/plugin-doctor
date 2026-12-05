@@ -131,11 +131,12 @@ func (d Distro) installHint(binary string) string {
 	return fmt.Sprintf("%s %s", d.Manager, binary)
 }
 
-// DoctorOutput is the JSON output structure.
+// DoctorOutput is the JSON output structure. Hardware is nil in --packaged mode: that mode
+// reports only the installed package's declared dependencies, not the host's capabilities.
 type DoctorOutput struct {
-	System   Distro       `json:"system"`
-	Groups   []CheckGroup `json:"groups"`
-	Hardware HardwareInfo `json:"hardware"`
+	System   Distro        `json:"system"`
+	Groups   []CheckGroup  `json:"groups"`
+	Hardware *HardwareInfo `json:"hardware,omitempty"`
 	Summary  struct {
 		Installed int `json:"installed"`
 		Missing   int `json:"missing"`
@@ -153,18 +154,228 @@ type DoctorOutput struct {
 func runDoctorCLI(ctx context.Context, exec *sdk.Executor, args []string) error {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "Output as JSON")
+	packaged := fs.Bool("packaged", false, "Check only the installed charly package's declared dependencies")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
 	hr := gatherHostReport(ctx, exec, "")
-	groups := runDoctorChecks(hr.Distro, hr)
-	hardware := runHardwareChecks(hr)
+	var (
+		groups   []CheckGroup
+		hardware *HardwareInfo
+	)
+	if *packaged {
+		// --packaged reports the installed package's declared dependencies ONLY: the host's
+		// hardware/capability section is not rendered (nor its devices counted), matching the
+		// flag's contract.
+		groups = packagedDependencyChecks(ctx, hr.Distro)
+	} else {
+		groups = runDoctorChecks(hr.Distro, hr)
+		hw := runHardwareChecks(hr)
+		hardware = &hw
+	}
 
 	if *jsonOut {
-		return printJSON(hr.Distro, groups, hardware)
+		if err := printJSON(hr.Distro, groups, hardware); err != nil {
+			return err
+		}
+	} else if err := printHuman(hr.Distro, groups, hardware); err != nil {
+		return err
 	}
-	return printHuman(hr.Distro, groups, hardware)
+	if *packaged {
+		if err := packagedFailure(groups); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// packagedFailure returns an error when any packaged-dependency check is not OK — a missing
+// dependency, or package metadata that could not be read (the mode's primary target condition).
+func packagedFailure(groups []CheckGroup) error {
+	for _, g := range groups {
+		for _, ch := range g.Checks {
+			if ch.Status != CheckOK {
+				return fmt.Errorf("the charly package's declared dependencies are not verified: %s", ch.Name)
+			}
+		}
+	}
+	return nil
+}
+
+// execCommand runs one host command and returns its combined output; the tests override it so the
+// package-manager parsing is exercised without a real package manager.
+var execCommand = func(ctx context.Context, name string, args ...string) (string, error) {
+	out, err := osexec.CommandContext(ctx, name, args...).CombinedOutput()
+	return string(out), err
+}
+
+// packagedDependencyChecks reads the INSTALLED charly package's declared depends from the host's
+// package manager and asserts each is installed. It is the artifact check a packaging install-test
+// runs: the package's own depends, not the container's host capabilities.
+func packagedDependencyChecks(ctx context.Context, distro Distro) []CheckGroup {
+	family := distro.distroFamily(distro.ID)
+	deps, err := installedPackageDepends(ctx, family)
+	checks := make([]DoctorCheckResult, 0, len(deps)+1)
+	for _, dep := range deps {
+		ch := DoctorCheckResult{Name: dep}
+		if packageInstalled(ctx, family, dep) {
+			ch.Status = CheckOK
+			ch.Detail = "installed"
+		} else {
+			ch.Status = CheckMissing
+			ch.InstallHint = distro.installHint(dep)
+		}
+		checks = append(checks, ch)
+	}
+	if err != nil {
+		checks = append(checks, DoctorCheckResult{
+			Name:   "charly package metadata",
+			Status: CheckWarning,
+			Detail: err.Error(),
+		})
+	}
+	return []CheckGroup{{
+		Name:     "Packaged Dependencies (the installed charly package's declared depends)",
+		Required: true,
+		Checks:   checks,
+	}}
+}
+
+// installedPackageDepends queries the host package manager for the charly package's declared depends.
+func installedPackageDepends(ctx context.Context, family string) ([]string, error) {
+	name, args, err := packageQuery(family, true)
+	if err != nil {
+		return nil, err
+	}
+	out, err := execCommand(ctx, name, args...)
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+	}
+	return parseDepends(family, out), nil
+}
+
+// packageInstalled reports whether pkg is installed, through the family's package manager.
+func packageInstalled(ctx context.Context, family, pkg string) bool {
+	name, args, err := packageQuery(family, false)
+	if err != nil {
+		return false
+	}
+	_, err = execCommand(ctx, name, append(args, pkg)...)
+	return err == nil
+}
+
+// packageQuery returns the manager command for the family: the charly package's metadata query, or
+// the per-package installed probe (the caller appends the package).
+func packageQuery(family string, metadata bool) (string, []string, error) {
+	switch family {
+	case "arch":
+		if metadata {
+			return "pacman", []string{"-Qi", "charly"}, nil
+		}
+		return "pacman", []string{"-Q"}, nil
+	case "fedora", "rhel":
+		if metadata {
+			return "rpm", []string{"-qR", "charly"}, nil
+		}
+		return "rpm", []string{"-q"}, nil
+	case "debian", "ubuntu":
+		if metadata {
+			return "dpkg", []string{"-s", "charly"}, nil
+		}
+		return "dpkg", []string{"-s"}, nil
+	case "alpine":
+		if metadata {
+			return "apk", []string{"info", "-R", "charly"}, nil
+		}
+		return "apk", []string{"info", "-e"}, nil
+	}
+	return "", nil, fmt.Errorf("no packaged-dependency query for distro family %q", family)
+}
+
+// parseDepends parses the manager's depends output into package names: the first alternative only,
+// version constraints stripped, in order and deduplicated.
+func parseDepends(family, out string) []string {
+	var deps []string
+	add := func(dep string) {
+		dep = strings.TrimSpace(dep)
+		if i := strings.IndexAny(dep, "<>="); i > 0 {
+			dep = dep[:i]
+		}
+		if i := strings.IndexByte(dep, ' '); i > 0 {
+			dep = dep[:i]
+		}
+		if dep != "" {
+			deps = append(deps, dep)
+		}
+	}
+	switch family {
+	case "arch":
+		for line := range strings.SplitSeq(out, "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "Depends On") {
+				continue
+			}
+			if _, v, ok := strings.Cut(line, ":"); ok {
+				for dep := range strings.FieldsSeq(v) {
+					add(dep)
+				}
+			}
+		}
+	case "fedora", "rhel":
+		for line := range strings.SplitSeq(out, "\n") {
+			line = strings.TrimSpace(line)
+			// Skip the capability provides (`libc.so.6()(64bit)`, `rtld(GNU_HASH)`,
+			// `rpmlib(...)`) and the file deps: they are not package names to probe with rpm -q.
+			if line == "" || strings.Contains(line, "(") || strings.HasPrefix(line, "/") {
+				continue
+			}
+			for field := range strings.FieldsSeq(line) {
+				add(field)
+				break
+			}
+		}
+	case "debian", "ubuntu":
+		inDepends := false
+		for line := range strings.SplitSeq(out, "\n") {
+			switch {
+			case strings.HasPrefix(line, "Depends:"):
+				inDepends = true
+				line = strings.TrimPrefix(line, "Depends:")
+			case inDepends && strings.HasPrefix(line, " "):
+				// folded continuation
+			default:
+				inDepends = false
+				continue
+			}
+			for alt := range strings.SplitSeq(line, ",") {
+				alt = strings.SplitN(alt, "|", 2)[0]
+				if i := strings.IndexByte(alt, '('); i > 0 {
+					alt = alt[:i]
+				}
+				add(alt)
+			}
+		}
+	case "alpine":
+		for line := range strings.SplitSeq(out, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			for field := range strings.FieldsSeq(line) {
+				add(field)
+				break
+			}
+		}
+	}
+	seen := make(map[string]bool, len(deps))
+	unique := deps[:0]
+	for _, d := range deps {
+		if !seen[d] {
+			seen[d] = true
+			unique = append(unique, d)
+		}
+	}
+	return unique
 }
 
 // runDoctorChecks runs all dependency checks and returns grouped results.
@@ -720,7 +931,7 @@ func runHardwareChecks(hr hostReport) HardwareInfo {
 	return hw
 }
 
-func printHuman(distro Distro, groups []CheckGroup, hw HardwareInfo) error {
+func printHuman(distro Distro, groups []CheckGroup, hw *HardwareInfo) error {
 	fmt.Println("charly doctor")
 	fmt.Println("=========")
 	fmt.Printf("System: %s (%s)\n", distro.Name, managerShort(distro.Manager))
@@ -766,51 +977,55 @@ func printHuman(distro Distro, groups []CheckGroup, hw HardwareInfo) error {
 		fmt.Println()
 	}
 
-	// Hardware section
+	// Hardware section — only in the full report; --packaged renders the package group alone.
 	deviceCount := 0
-	fmt.Println("[OK] Hardware & Auto-Detected Devices")
-	if hw.GPU {
-		fmt.Printf("  [+] NVIDIA GPU -- detected (%s)\n", strings.Join(hw.GPUFlags, " "))
-	} else {
-		fmt.Println("  [ ] NVIDIA GPU -- not detected")
-	}
-	if hw.AMDGPU {
-		label := "detected (--group-add keep-groups)"
-		if hw.AMDGFXVersion != "" {
-			label = fmt.Sprintf("detected gfx %s (--group-add keep-groups)", hw.AMDGFXVersion)
-		}
-		fmt.Printf("  [+] AMD GPU -- %s\n", label)
-	} else {
-		fmt.Println("  [ ] AMD GPU -- not detected")
-	}
-
-	for _, d := range hw.Devices {
-		if d.Present {
-			fmt.Printf("  [+] %s -- %s\n", d.Path, d.Description)
-			deviceCount++
+	if hw != nil {
+		fmt.Println("[OK] Hardware & Auto-Detected Devices")
+		if hw.GPU {
+			fmt.Printf("  [+] NVIDIA GPU -- detected (%s)\n", strings.Join(hw.GPUFlags, " "))
 		} else {
-			fmt.Printf("  [ ] %s -- not present\n", d.Path)
+			fmt.Println("  [ ] NVIDIA GPU -- not detected")
 		}
-	}
+		if hw.AMDGPU {
+			label := "detected (--group-add keep-groups)"
+			if hw.AMDGFXVersion != "" {
+				label = fmt.Sprintf("detected gfx %s (--group-add keep-groups)", hw.AMDGFXVersion)
+			}
+			fmt.Printf("  [+] AMD GPU -- %s\n", label)
+		} else {
+			fmt.Println("  [ ] AMD GPU -- not detected")
+		}
 
-	if hw.GPU {
-		deviceCount++
-	}
-	if hw.AMDGPU {
-		deviceCount++
-	}
+		for _, d := range hw.Devices {
+			if d.Present {
+				fmt.Printf("  [+] %s -- %s\n", d.Path, d.Description)
+				deviceCount++
+			} else {
+				fmt.Printf("  [ ] %s -- not present\n", d.Path)
+			}
+		}
 
-	fmt.Println()
-	if len(hw.ContainerFlags) > 0 {
-		fmt.Printf("  Containers will receive: %s\n", strings.Join(hw.ContainerFlags, " "))
+		if hw.GPU {
+			deviceCount++
+		}
+		if hw.AMDGPU {
+			deviceCount++
+		}
+
+		fmt.Println()
+		if len(hw.ContainerFlags) > 0 {
+			fmt.Printf("  Containers will receive: %s\n", strings.Join(hw.ContainerFlags, " "))
+		} else {
+			fmt.Println("  No devices will be passed to containers")
+		}
+		fmt.Println("  Disable with: --no-auto-detect")
+		fmt.Println()
+
+		fmt.Printf("Summary: %d found, %d missing, %d warnings, %d devices detected\n",
+			installed, missing, warnings, deviceCount)
 	} else {
-		fmt.Println("  No devices will be passed to containers")
+		fmt.Printf("Summary: %d found, %d missing, %d warnings\n", installed, missing, warnings)
 	}
-	fmt.Println("  Disable with: --no-auto-detect")
-	fmt.Println()
-
-	fmt.Printf("Summary: %d found, %d missing, %d warnings, %d devices detected\n",
-		installed, missing, warnings, deviceCount)
 
 	if requiredFailed {
 		return fmt.Errorf("required dependencies missing")
@@ -818,7 +1033,7 @@ func printHuman(distro Distro, groups []CheckGroup, hw HardwareInfo) error {
 	return nil
 }
 
-func printJSON(distro Distro, groups []CheckGroup, hw HardwareInfo) error {
+func printJSON(distro Distro, groups []CheckGroup, hw *HardwareInfo) error {
 	output := DoctorOutput{
 		System:   distro,
 		Groups:   groups,
@@ -826,15 +1041,17 @@ func printJSON(distro Distro, groups []CheckGroup, hw HardwareInfo) error {
 	}
 
 	deviceCount := 0
-	if hw.GPU {
-		deviceCount++
-	}
-	if hw.AMDGPU {
-		deviceCount++
-	}
-	for _, d := range hw.Devices {
-		if d.Present {
+	if hw != nil {
+		if hw.GPU {
 			deviceCount++
+		}
+		if hw.AMDGPU {
+			deviceCount++
+		}
+		for _, d := range hw.Devices {
+			if d.Present {
+				deviceCount++
+			}
 		}
 	}
 
