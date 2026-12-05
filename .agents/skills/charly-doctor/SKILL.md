@@ -29,7 +29,10 @@ dependency must be installed: the mode exits non-zero on a missing dependency an
 package metadata. It is the packaging install-tests' check — the shipped artifact's own depends,
 not the container's host capabilities (GPU, `/dev/kvm`, fuse, secret backend, tunnels, gvproxy).
 The packaged report renders ONLY the packaged-dependency group: no hardware/capability section,
-and the JSON output omits `hardware`.
+and the JSON output omits `hardware`. A change to the mode keeps that scope tested:
+`TestPackagedReportOmitsHardware` asserts the hardware section and its strings are absent, with a
+control proving the full report still renders them, and `TestDoctorOutputJSONOmitsNilHardware`
+proves the JSON key is absent.
 
 **The live witness is the package-installed bed, not a unit fake.** `check-doctor-packaged-pod`
 builds a support image that installs the published charly Arch package from its signed repo and

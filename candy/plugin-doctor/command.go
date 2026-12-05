@@ -160,14 +160,17 @@ func runDoctorCLI(ctx context.Context, exec *sdk.Executor, args []string) error 
 	}
 
 	hr := gatherHostReport(ctx, exec, "")
-	groups := runDoctorChecks(hr.Distro, hr)
-	var hardware *HardwareInfo
+	var (
+		groups   []CheckGroup
+		hardware *HardwareInfo
+	)
 	if *packaged {
 		// --packaged reports the installed package's declared dependencies ONLY: the host's
 		// hardware/capability section is not rendered (nor its devices counted), matching the
 		// flag's contract.
 		groups = packagedDependencyChecks(ctx, hr.Distro)
 	} else {
+		groups = runDoctorChecks(hr.Distro, hr)
 		hw := runHardwareChecks(hr)
 		hardware = &hw
 	}
