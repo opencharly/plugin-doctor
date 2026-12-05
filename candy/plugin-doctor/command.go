@@ -131,11 +131,12 @@ func (d Distro) installHint(binary string) string {
 	return fmt.Sprintf("%s %s", d.Manager, binary)
 }
 
-// DoctorOutput is the JSON output structure.
+// DoctorOutput is the JSON output structure. Hardware is nil in --packaged mode: that mode
+// reports only the installed package's declared dependencies, not the host's capabilities.
 type DoctorOutput struct {
-	System   Distro       `json:"system"`
-	Groups   []CheckGroup `json:"groups"`
-	Hardware HardwareInfo `json:"hardware"`
+	System   Distro        `json:"system"`
+	Groups   []CheckGroup  `json:"groups"`
+	Hardware *HardwareInfo `json:"hardware,omitempty"`
 	Summary  struct {
 		Installed int `json:"installed"`
 		Missing   int `json:"missing"`
@@ -160,10 +161,16 @@ func runDoctorCLI(ctx context.Context, exec *sdk.Executor, args []string) error 
 
 	hr := gatherHostReport(ctx, exec, "")
 	groups := runDoctorChecks(hr.Distro, hr)
+	var hardware *HardwareInfo
 	if *packaged {
+		// --packaged reports the installed package's declared dependencies ONLY: the host's
+		// hardware/capability section is not rendered (nor its devices counted), matching the
+		// flag's contract.
 		groups = packagedDependencyChecks(ctx, hr.Distro)
+	} else {
+		hw := runHardwareChecks(hr)
+		hardware = &hw
 	}
-	hardware := runHardwareChecks(hr)
 
 	if *jsonOut {
 		if err := printJSON(hr.Distro, groups, hardware); err != nil {
@@ -921,7 +928,7 @@ func runHardwareChecks(hr hostReport) HardwareInfo {
 	return hw
 }
 
-func printHuman(distro Distro, groups []CheckGroup, hw HardwareInfo) error {
+func printHuman(distro Distro, groups []CheckGroup, hw *HardwareInfo) error {
 	fmt.Println("charly doctor")
 	fmt.Println("=========")
 	fmt.Printf("System: %s (%s)\n", distro.Name, managerShort(distro.Manager))
@@ -967,51 +974,55 @@ func printHuman(distro Distro, groups []CheckGroup, hw HardwareInfo) error {
 		fmt.Println()
 	}
 
-	// Hardware section
+	// Hardware section — only in the full report; --packaged renders the package group alone.
 	deviceCount := 0
-	fmt.Println("[OK] Hardware & Auto-Detected Devices")
-	if hw.GPU {
-		fmt.Printf("  [+] NVIDIA GPU -- detected (%s)\n", strings.Join(hw.GPUFlags, " "))
-	} else {
-		fmt.Println("  [ ] NVIDIA GPU -- not detected")
-	}
-	if hw.AMDGPU {
-		label := "detected (--group-add keep-groups)"
-		if hw.AMDGFXVersion != "" {
-			label = fmt.Sprintf("detected gfx %s (--group-add keep-groups)", hw.AMDGFXVersion)
-		}
-		fmt.Printf("  [+] AMD GPU -- %s\n", label)
-	} else {
-		fmt.Println("  [ ] AMD GPU -- not detected")
-	}
-
-	for _, d := range hw.Devices {
-		if d.Present {
-			fmt.Printf("  [+] %s -- %s\n", d.Path, d.Description)
-			deviceCount++
+	if hw != nil {
+		fmt.Println("[OK] Hardware & Auto-Detected Devices")
+		if hw.GPU {
+			fmt.Printf("  [+] NVIDIA GPU -- detected (%s)\n", strings.Join(hw.GPUFlags, " "))
 		} else {
-			fmt.Printf("  [ ] %s -- not present\n", d.Path)
+			fmt.Println("  [ ] NVIDIA GPU -- not detected")
 		}
-	}
+		if hw.AMDGPU {
+			label := "detected (--group-add keep-groups)"
+			if hw.AMDGFXVersion != "" {
+				label = fmt.Sprintf("detected gfx %s (--group-add keep-groups)", hw.AMDGFXVersion)
+			}
+			fmt.Printf("  [+] AMD GPU -- %s\n", label)
+		} else {
+			fmt.Println("  [ ] AMD GPU -- not detected")
+		}
 
-	if hw.GPU {
-		deviceCount++
-	}
-	if hw.AMDGPU {
-		deviceCount++
-	}
+		for _, d := range hw.Devices {
+			if d.Present {
+				fmt.Printf("  [+] %s -- %s\n", d.Path, d.Description)
+				deviceCount++
+			} else {
+				fmt.Printf("  [ ] %s -- not present\n", d.Path)
+			}
+		}
 
-	fmt.Println()
-	if len(hw.ContainerFlags) > 0 {
-		fmt.Printf("  Containers will receive: %s\n", strings.Join(hw.ContainerFlags, " "))
+		if hw.GPU {
+			deviceCount++
+		}
+		if hw.AMDGPU {
+			deviceCount++
+		}
+
+		fmt.Println()
+		if len(hw.ContainerFlags) > 0 {
+			fmt.Printf("  Containers will receive: %s\n", strings.Join(hw.ContainerFlags, " "))
+		} else {
+			fmt.Println("  No devices will be passed to containers")
+		}
+		fmt.Println("  Disable with: --no-auto-detect")
+		fmt.Println()
+
+		fmt.Printf("Summary: %d found, %d missing, %d warnings, %d devices detected\n",
+			installed, missing, warnings, deviceCount)
 	} else {
-		fmt.Println("  No devices will be passed to containers")
+		fmt.Printf("Summary: %d found, %d missing, %d warnings\n", installed, missing, warnings)
 	}
-	fmt.Println("  Disable with: --no-auto-detect")
-	fmt.Println()
-
-	fmt.Printf("Summary: %d found, %d missing, %d warnings, %d devices detected\n",
-		installed, missing, warnings, deviceCount)
 
 	if requiredFailed {
 		return fmt.Errorf("required dependencies missing")
@@ -1019,7 +1030,7 @@ func printHuman(distro Distro, groups []CheckGroup, hw HardwareInfo) error {
 	return nil
 }
 
-func printJSON(distro Distro, groups []CheckGroup, hw HardwareInfo) error {
+func printJSON(distro Distro, groups []CheckGroup, hw *HardwareInfo) error {
 	output := DoctorOutput{
 		System:   distro,
 		Groups:   groups,
@@ -1027,15 +1038,17 @@ func printJSON(distro Distro, groups []CheckGroup, hw HardwareInfo) error {
 	}
 
 	deviceCount := 0
-	if hw.GPU {
-		deviceCount++
-	}
-	if hw.AMDGPU {
-		deviceCount++
-	}
-	for _, d := range hw.Devices {
-		if d.Present {
+	if hw != nil {
+		if hw.GPU {
 			deviceCount++
+		}
+		if hw.AMDGPU {
+			deviceCount++
+		}
+		for _, d := range hw.Devices {
+			if d.Present {
+				deviceCount++
+			}
 		}
 	}
 

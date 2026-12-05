@@ -3,12 +3,35 @@ package doctor
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/opencharly/sdk/deploykit"
 )
+
+// captureStdout runs fn with os.Stdout redirected to a pipe and returns what it wrote.
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	defer func() { os.Stdout = old }()
+	fn()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
 
 func TestCheckBinaryFound(t *testing.T) {
 	orig := execLookPath
@@ -178,7 +201,7 @@ func TestDoctorOutputJSON(t *testing.T) {
 				},
 			},
 		},
-		Hardware: HardwareInfo{
+		Hardware: &HardwareInfo{
 			GPU:      false,
 			GPUFlags: nil,
 			Devices: []DeviceInfo{
@@ -207,6 +230,64 @@ func TestDoctorOutputJSON(t *testing.T) {
 	}
 	if parsed.Summary.Devices != 1 {
 		t.Errorf("Summary.Devices = %d, want 1", parsed.Summary.Devices)
+	}
+}
+
+// TestPackagedReportOmitsHardware is the C8 guard for the --packaged contract: the mode reports
+// the installed package's declared dependencies ONLY, so the host hardware/capability section
+// (GPU, devices, /dev/kvm) is not rendered. The control case proves the section still renders in
+// the full report.
+func TestPackagedReportOmitsHardware(t *testing.T) {
+	d := Distro{ID: "arch", Name: "Arch Linux", Manager: "pacman -S"}
+	groups := []CheckGroup{{
+		Name:     "Packaged Dependencies (the installed charly package's declared depends)",
+		Required: true,
+		Checks:   []DoctorCheckResult{{Name: "glibc", Status: CheckOK, Detail: "installed"}},
+	}}
+
+	packaged := captureStdout(t, func() {
+		if err := printHuman(d, groups, nil); err != nil {
+			t.Errorf("printHuman: %v", err)
+		}
+	})
+	for _, forbidden := range []string{"Hardware & Auto-Detected Devices", "NVIDIA GPU", "AMD GPU", "devices detected", "/dev/kvm"} {
+		if strings.Contains(packaged, forbidden) {
+			t.Errorf("packaged report must not render %q:\n%s", forbidden, packaged)
+		}
+	}
+	for _, want := range []string{"Packaged Dependencies", "glibc -- installed", "Summary: 1 found, 0 missing, 0 warnings"} {
+		if !strings.Contains(packaged, want) {
+			t.Errorf("packaged report must contain %q:\n%s", want, packaged)
+		}
+	}
+
+	full := captureStdout(t, func() {
+		hw := &HardwareInfo{Devices: []DeviceInfo{{Path: "/dev/kvm", Description: "KVM virtualization", Present: true}}}
+		if err := printHuman(d, groups, hw); err != nil {
+			t.Errorf("printHuman: %v", err)
+		}
+	})
+	if !strings.Contains(full, "Hardware & Auto-Detected Devices") || !strings.Contains(full, "devices detected") {
+		t.Errorf("the full report must still render the hardware section:\n%s", full)
+	}
+}
+
+// TestDoctorOutputJSONOmitsNilHardware proves the JSON contract: a packaged-mode output carries
+// no hardware object, while the full report does.
+func TestDoctorOutputJSONOmitsNilHardware(t *testing.T) {
+	packaged, err := json.Marshal(DoctorOutput{Groups: []CheckGroup{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(packaged), `"hardware"`) {
+		t.Errorf("packaged JSON must omit hardware: %s", packaged)
+	}
+	full, err := json.Marshal(DoctorOutput{Hardware: &HardwareInfo{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(full), `"hardware"`) {
+		t.Errorf("full JSON must carry hardware: %s", full)
 	}
 }
 
