@@ -103,6 +103,16 @@ func TestPackagedFailure(t *testing.T) {
 	if err := packagedFailure(ok); err != nil {
 		t.Fatalf("a fully installed dependency set must pass, got %v", err)
 	}
+	// The primary target condition: a declared dependency that is NOT installed must fail the
+	// mode. A regression that narrowed the condition to CheckWarning alone would pass every other
+	// test (the live bed proves only the all-installed success path).
+	missing := []CheckGroup{{Name: "packaged", Required: true, Checks: []DoctorCheckResult{
+		{Name: "glibc", Status: CheckOK, Detail: "installed"},
+		{Name: "podman", Status: CheckMissing, Detail: "not found", InstallHint: "pacman -S podman"},
+	}}}
+	if err := packagedFailure(missing); err == nil {
+		t.Fatal("a missing declared dependency must fail the packaged mode")
+	}
 }
 
 // TestPackagedDependencyChecksLivePacman runs the REAL boundary: pacman on this host. When the
