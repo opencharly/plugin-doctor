@@ -83,6 +83,16 @@ func TestHiveFactsNilInPackagedMode(t *testing.T) {
 	}
 }
 
+// Every probed device pattern maps to a spec _device word: a pattern added to hostfacts.go
+// without its word here would silently drop a device atom from the profile.
+func TestHiveDeviceWordsCoverProbePatterns(t *testing.T) {
+	for _, pattern := range doctorData.DevicePatterns {
+		if _, ok := hiveDeviceWords[pattern]; !ok {
+			t.Errorf("device pattern %q has no hive word", pattern)
+		}
+	}
+}
+
 func TestDoctorOutputJSONCarriesHive(t *testing.T) {
 	b, err := json.Marshal(DoctorOutput{Hive: &HiveFacts{Arch: "amd64", Distro: "fedora"}})
 	if err != nil {
