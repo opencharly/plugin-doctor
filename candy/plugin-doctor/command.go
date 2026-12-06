@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	osexec "os/exec"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -143,6 +144,116 @@ type DoctorOutput struct {
 		Warnings  int `json:"warnings"`
 		Devices   int `json:"devices"`
 	} `json:"summary"`
+	// Hive is the machine profile a hive member can prove work with, matched against an
+	// issue's requires: labels. It is nil in --packaged mode (that mode reports only the
+	// installed package's declared dependencies).
+	Hive *HiveFacts `json:"hive,omitempty"`
+}
+
+// HiveFacts is the host-capability profile reported to the coordination tools. Every value is
+// a word from the shipped spec vocabulary; a fact the doctor cannot detect is OMITTED, never
+// guessed. The umbrella maps these facts to the org's requires: labels (the mapping lives
+// there, so this plugin carries no issue-label vocabulary).
+type HiveFacts struct {
+	Arch       string   `json:"arch,omitempty"`        // amd64 | arm64
+	Distro     string   `json:"distro,omitempty"`      // a spec.DistroIDs value
+	GPU        []string `json:"gpu,omitempty"`         // nvidia | amd
+	Devices    []string `json:"devices,omitempty"`     // the present spec _device words
+	Engines    []string `json:"engines,omitempty"`     // podman | docker | containerd
+	VMBackends []string `json:"vm_backends,omitempty"` // libvirt | qemu | krun
+	VM         bool     `json:"vm,omitempty"`          // any VM backend present
+	Local      bool     `json:"local,omitempty"`       // not inside a container
+}
+
+// hiveDeviceWords projects the probed device patterns onto the spec's closed _device words
+// (spec/schema/capability.cue). The pattern is the host path the doctor probes; the word is
+// the capability vocabulary the label axis uses.
+var hiveDeviceWords = map[string]string{
+	"/dev/dri/renderD*": "render",
+	"/dev/kfd":          "kfd",
+	"/dev/kvm":          "kvm",
+	"/dev/vhost-net":    "vhost_net",
+	"/dev/vhost-vsock":  "vsock",
+	"/dev/fuse":         "fuse",
+	"/dev/net/tun":      "tun",
+	"/dev/hwrng":        "hwrng",
+}
+
+// hostArch is the host's machine architecture in the spec _platform words.
+func hostArch() string {
+	out, err := osexec.Command("uname", "-m").Output()
+	if err != nil {
+		return ""
+	}
+	switch strings.TrimSpace(string(out)) {
+	case "x86_64", "amd64":
+		return "amd64"
+	case "aarch64", "arm64":
+		return "arm64"
+	}
+	return ""
+}
+
+// inContainerHost reports whether this process runs inside a container boundary (the standard
+// container-env markers). A session inside one cannot promise a host-level `local` proof.
+func inContainerHost() bool {
+	for _, p := range []string{"/run/.containerenv", "/.dockerenv"} {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func containsString(list []string, want string) bool {
+	return slices.Contains(list, want)
+}
+
+// hiveFacts derives the profile from the facts the doctor already gathered plus three cheap
+// presence probes. lookPath, arch and inContainer are parameters so the mapping is unit-tested
+// without the host.
+func hiveFacts(distro Distro, hw *HardwareInfo, arch string, lookPath func(string) (string, error), inContainer bool) *HiveFacts {
+	if hw == nil {
+		return nil
+	}
+	h := &HiveFacts{Arch: arch, Local: !inContainer}
+	// Only a distro in the CLOSED vocabulary is reported; an unsupported derivative emits no
+	// distro atom (an issue needing one then correctly does not match).
+	if containsString(spec.DistroIDs, distro.ID) {
+		h.Distro = distro.ID
+	}
+	if hw.GPU {
+		h.GPU = append(h.GPU, "nvidia")
+	}
+	if hw.AMDGPU {
+		h.GPU = append(h.GPU, "amd")
+	}
+	seenDevice := map[string]bool{}
+	for _, d := range hw.Devices {
+		if !d.Present {
+			continue
+		}
+		if word, ok := hiveDeviceWords[d.Pattern]; ok && !seenDevice[word] {
+			h.Devices = append(h.Devices, word)
+			seenDevice[word] = true
+		}
+	}
+	for _, engine := range []string{"podman", "docker", "containerd"} {
+		if _, err := lookPath(engine); err == nil {
+			h.Engines = append(h.Engines, engine)
+		}
+	}
+	if _, err := lookPath("virsh"); err == nil {
+		h.VMBackends = append(h.VMBackends, "libvirt")
+	}
+	if _, err := lookPath("qemu-img"); err == nil {
+		h.VMBackends = append(h.VMBackends, "qemu")
+	}
+	if _, err := lookPath("krun"); err == nil {
+		h.VMBackends = append(h.VMBackends, "krun")
+	}
+	h.VM = len(h.VMBackends) > 0
+	return h
 }
 
 // runDoctorCLI parses the doctor flags, gathers the raw host facts ONCE (hostfacts.go), then
@@ -1038,6 +1149,7 @@ func printJSON(distro Distro, groups []CheckGroup, hw *HardwareInfo) error {
 		System:   distro,
 		Groups:   groups,
 		Hardware: hw,
+		Hive:     hiveFacts(distro, hw, hostArch(), execLookPath, inContainerHost()),
 	}
 
 	deviceCount := 0

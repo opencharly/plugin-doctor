@@ -149,6 +149,9 @@ Each check shows the binary path and version when available, or an install hint 
 - `system` — detected distro info
 - `groups` — all check groups with individual results
 - `hardware` — GPU flags, device list, container flags
+- `hive` — the host-capability profile the coordination tools match an issue's `requires:` labels
+  against: `arch`, `distro`, `gpu`, `devices`, `engines`, `vm_backends`, `vm`, `local`. A fact
+  the doctor cannot detect is omitted, never guessed; `--packaged` omits the block.
 - `summary` — counts of installed, missing, warnings, devices
 
 ## Cross-References
