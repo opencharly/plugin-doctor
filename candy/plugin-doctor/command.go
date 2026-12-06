@@ -205,10 +205,6 @@ func inContainerHost() bool {
 	return false
 }
 
-func containsString(list []string, want string) bool {
-	return slices.Contains(list, want)
-}
-
 // hiveFacts derives the profile from the facts the doctor already gathered plus three cheap
 // presence probes. lookPath, arch and inContainer are parameters so the mapping is unit-tested
 // without the host.
@@ -219,7 +215,7 @@ func hiveFacts(distro Distro, hw *HardwareInfo, arch string, lookPath func(strin
 	h := &HiveFacts{Arch: arch, Local: !inContainer}
 	// Only a distro in the CLOSED vocabulary is reported; an unsupported derivative emits no
 	// distro atom (an issue needing one then correctly does not match).
-	if containsString(spec.DistroIDs, distro.ID) {
+	if slices.Contains(spec.DistroIDs, distro.ID) {
 		h.Distro = distro.ID
 	}
 	if hw.GPU {
