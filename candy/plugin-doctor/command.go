@@ -161,8 +161,8 @@ type HiveFacts struct {
 	Devices    []string `json:"devices,omitempty"`     // the present spec _device words
 	Engines    []string `json:"engines,omitempty"`     // podman | docker | containerd
 	VMBackends []string `json:"vm_backends,omitempty"` // libvirt | qemu | krun
-	VM         bool     `json:"vm,omitempty"`          // any VM backend present
-	Local      bool     `json:"local,omitempty"`       // not inside a container
+	VM         bool     `json:"vm"`                    // any VM backend present
+	Local      bool     `json:"local"`                 // not inside a container
 }
 
 // hiveDeviceWords projects the probed device patterns onto the spec's closed _device words

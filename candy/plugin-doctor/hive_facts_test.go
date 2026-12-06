@@ -88,7 +88,8 @@ func TestDoctorOutputJSONCarriesHive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), `"hive":{"arch":"amd64","distro":"fedora"}`) {
-		t.Errorf("the JSON output must carry the hive block: %s", b)
+	if !strings.Contains(string(b), `"hive":{"arch":"amd64","distro":"fedora"`) ||
+		!strings.Contains(string(b), `"vm":false`) || !strings.Contains(string(b), `"local":false`) {
+		t.Errorf("the JSON output must carry the hive block with the booleans: %s", b)
 	}
 }
