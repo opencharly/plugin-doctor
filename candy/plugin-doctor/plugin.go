@@ -50,7 +50,7 @@ func NewProvider() pb.ProviderServer { return &provider{} }
 //     provider and Invokes it with ops.OpPreflight right after Kong parses the command line,
 //     BEFORE dispatching to any command. See freshness.go for the ported check logic.
 func NewMeta() pb.PluginMetaServer {
-	return sdk.NewMeta("2026.181.0001",
+	return sdk.NewMeta(
 		[]sdk.ProvidedCapability{
 			{Class: "command", Word: "doctor"},
 			{Class: "verb", Word: "freshness-guard", Phase: sdk.PhasePreflight},
