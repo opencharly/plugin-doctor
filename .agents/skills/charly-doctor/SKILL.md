@@ -150,10 +150,12 @@ Each check shows the binary path and version when available, or an install hint 
 - `groups` — all check groups with individual results
 - `hardware` — GPU flags, device list, container flags
 - `hive` — the host-capability profile the coordination tools match an issue's `requires:` labels
-  against: `arch`, `distro`, `gpu`, `devices`, `engines`, `vm_backends`, `vm`, `local`. A string
-  or list the doctor cannot detect is omitted, never guessed; the two booleans are always present
-  inside the block, so `local: false` means "inside a container" and `vm: false` means "no VM
-  backend found". `--packaged` omits the block.
+  against: `arch`, `distro`, `gpu`, `devices`, `engines`, `installed_engines`, `vm_backends`, `vm`,
+  `local`. `engines` lists an engine word only when its backend answers (`<client> info`; the
+  containerd word probes nerdctl); `installed_engines` keeps the client binaries found on PATH
+  for diagnostics. A string or list the doctor cannot detect is omitted, never guessed; the two
+  booleans are always present inside the block, so `local: false` means "inside a container" and
+  `vm: false` means "no VM backend found". `--packaged` omits the block.
 - `summary` — counts of installed, missing, warnings, devices
 
 ## Cross-References
