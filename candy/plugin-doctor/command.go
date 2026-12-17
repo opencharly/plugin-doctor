@@ -155,14 +155,15 @@ type DoctorOutput struct {
 // guessed. The umbrella maps these facts to the org's requires: labels (the mapping lives
 // there, so this plugin carries no issue-label vocabulary).
 type HiveFacts struct {
-	Arch       string   `json:"arch,omitempty"`        // amd64 | arm64
-	Distro     string   `json:"distro,omitempty"`      // a spec.DistroIDs value
-	GPU        []string `json:"gpu,omitempty"`         // nvidia | amd
-	Devices    []string `json:"devices,omitempty"`     // the present spec _device words
-	Engines    []string `json:"engines,omitempty"`     // podman | docker | containerd
-	VMBackends []string `json:"vm_backends,omitempty"` // libvirt | qemu | krun
-	VM         bool     `json:"vm"`                    // any VM backend present
-	Local      bool     `json:"local"`                 // not inside a container
+	Arch             string   `json:"arch,omitempty"`              // amd64 | arm64
+	Distro           string   `json:"distro,omitempty"`            // a spec.DistroIDs value
+	GPU              []string `json:"gpu,omitempty"`               // nvidia | amd
+	Devices          []string `json:"devices,omitempty"`           // the present spec _device words
+	Engines          []string `json:"engines,omitempty"`           // podman | docker | containerd whose backend answers
+	InstalledEngines []string `json:"installed_engines,omitempty"` // client binaries on PATH, for diagnostics only
+	VMBackends       []string `json:"vm_backends,omitempty"`       // libvirt | qemu | krun
+	VM               bool     `json:"vm"`                          // any VM backend present
+	Local            bool     `json:"local"`                       // not inside a container
 }
 
 // hiveDeviceWords projects the probed device patterns onto the spec's closed _device words
@@ -205,10 +206,27 @@ func inContainerHost() bool {
 	return false
 }
 
-// hiveFacts derives the profile from the facts the doctor already gathered plus three cheap
-// presence probes. lookPath, arch and inContainer are parameters so the mapping is unit-tested
+// engineInfo runs the client binary's `info` to ask whether the engine's backend answers; a
+// package var so tests inject an unreachable daemon.
+var engineInfo = func(bin string) error { return osexec.Command(bin, "info").Run() }
+
+// engineUsableProbe reports whether an engine word's backend answers. The containerd engine word
+// drives the nerdctl CLI, so its client binary is nerdctl.
+func engineUsableProbe(engine string) bool {
+	bin := engine
+	if engine == "containerd" {
+		bin = "nerdctl"
+	}
+	if _, err := execLookPath(bin); err != nil {
+		return false
+	}
+	return engineInfo(bin) == nil
+}
+
+// hiveFacts derives the profile from the facts the doctor already gathered plus the engine probes.
+// lookPath, arch, inContainer and engineUsable are parameters so the mapping is unit-tested
 // without the host.
-func hiveFacts(distro Distro, hw *HardwareInfo, arch string, lookPath func(string) (string, error), inContainer bool) *HiveFacts {
+func hiveFacts(distro Distro, hw *HardwareInfo, arch string, lookPath func(string) (string, error), inContainer bool, engineUsable func(string) bool) *HiveFacts {
 	if hw == nil {
 		return nil
 	}
@@ -236,7 +254,10 @@ func hiveFacts(distro Distro, hw *HardwareInfo, arch string, lookPath func(strin
 	}
 	for _, engine := range []string{"podman", "docker", "containerd"} {
 		if _, err := lookPath(engine); err == nil {
-			h.Engines = append(h.Engines, engine)
+			h.InstalledEngines = append(h.InstalledEngines, engine)
+			if engineUsable(engine) {
+				h.Engines = append(h.Engines, engine)
+			}
 		}
 	}
 	if _, err := lookPath("virsh"); err == nil {
@@ -1145,7 +1166,7 @@ func printJSON(distro Distro, groups []CheckGroup, hw *HardwareInfo) error {
 		System:   distro,
 		Groups:   groups,
 		Hardware: hw,
-		Hive:     hiveFacts(distro, hw, hostArch(), execLookPath, inContainerHost()),
+		Hive:     hiveFacts(distro, hw, hostArch(), execLookPath, inContainerHost(), engineUsableProbe),
 	}
 
 	deviceCount := 0
