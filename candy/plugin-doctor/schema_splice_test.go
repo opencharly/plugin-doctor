@@ -19,11 +19,10 @@ import (
 // embedded FS — the same FS charly uses) with this plugin's served schema and
 // compiles `base ++ plugin` with the same cuecontext.New() the kernel uses.
 //
-// It FAILS without this change: before it, NewMeta passed a nil schema FS, so the
-// served schema was empty and #DoctorPlugin was undefined — the host gate would reject the
-// unit ("schema does not splice onto the base").
+// A server that passed a nil schema FS would serve an empty schema, leave #DoctorPlugin
+// undefined, and the host gate would reject the unit ("schema does not splice onto the base").
 func TestServedSchemaSplicesOntoBase(t *testing.T) {
-	caps, err := NewMeta().Describe(context.Background(), &pb.Empty{})
+	caps, err := NewServer().Describe(context.Background(), &pb.Empty{})
 	if err != nil {
 		t.Fatalf("Describe: %v", err)
 	}
@@ -45,7 +44,7 @@ func TestServedSchemaSplicesOntoBase(t *testing.T) {
 	if def.Err() != nil {
 		t.Fatalf("base ++ plugin does not define #DoctorPlugin: %v", def.Err())
 	}
-	if _, err := def.Struct(); err != nil {
+	if _, err := def.Fields(); err != nil {
 		t.Fatalf("#DoctorPlugin is not a struct after the splice: %v", err)
 	}
 }

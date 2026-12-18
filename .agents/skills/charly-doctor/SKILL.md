@@ -10,7 +10,7 @@ description: |-
 
 `charly doctor` checks all host dependencies grouped by feature area, probes for GPU and device hardware, and reports a summary. Use it to diagnose missing tools, verify GPU setup, or check if a host is ready for charly operations.
 
-`charly doctor` is a **compiled-in COMMAND-class plugin** (`candy/plugin-doctor`, `command:doctor`) — one of the externalized welded commands, following the same doctrine as `command:clean` and `command:settings`. The user-facing command is unchanged. The plugin OWNS the whole host-dependency report: the check list, the group orchestration, the pass/warn/fail verdicts, the human + JSON formatting, the exit code, AND the pure host ops it runs itself (binary probes via `exec.LookPath`, file reads like `/etc/fuse.conf` and the `~/.config/charly/config.yml` permissions `os.Stat`). `candy/plugin-doctor/command.go` holds `runDoctorCLI` plus every check/format function and the `DoctorCheckResult`/`CheckGroup`/`DoctorOutput` report types. The plugin gathers its host facts ITSELF (`candy/plugin-doctor/hostfacts.go` — the former generic "hostprobe" `HostBuild` seam and its `#HostProbeRequest`/`#HostProbeReply` wire types are DELETED, K-wave K5): the GPU/VFIO/device detection arrives via peer `InvokeProvider` to the compiled-in `candy/plugin-gpu`'s `verb:gpu` (the same peer-dispatch pattern the arbiter and `charly vm gpu` use), the credential-store health via peer `InvokeProvider` to `verb:credential`'s `health` method, and the install-hint / device-description data tables are plugin-doctor's OWN embed. Zero report, verdict, or host-fact logic lives in core. doctor is compiled-in (listed in `charly/charly.yml` `compiled_plugins`) because its `Invoke(OpRun)` needs the in-proc reverse channel for those peer `InvokeProvider` calls; dispatch is `dispatchInProcCommand` → `Invoke(OpRun)` → `runDoctorCLI`.
+`charly doctor` is the **`subcommand:doctor` plugin** (`candy/plugin-doctor`), served out of process through the `run` row of the Charly service. The user-facing command is unchanged. The plugin OWNS the whole host-dependency report: the check list, the group orchestration, the pass/warn/fail verdicts, the human + JSON formatting, the exit code, AND the pure host ops it runs itself (binary probes via `exec.LookPath`, file reads like `/etc/fuse.conf` and the `~/.config/charly/config.yml` permissions `os.Stat`). `candy/plugin-doctor/command.go` holds `runDoctorCLI` plus every check/format function and the `DoctorCheckResult`/`CheckGroup`/`DoctorOutput` report types. The plugin gathers its host facts ITSELF (`candy/plugin-doctor/hostfacts.go`): the GPU/VFIO/device detection is a request for `api:gpu`, the credential-store health a request for `api:credential`, and the install-hint / device-description data tables are plugin-doctor's OWN embed. Both apis are listed under `use:` in the candy, so an api nothing provides is answered `unmet` and the report renders without that section. Zero report, verdict, or host-fact logic lives in core. Charly dispatches `charly doctor` to the plugin's `run` row, which calls `runDoctor` and streams the report.
 
 ## Usage
 
@@ -41,10 +41,9 @@ the mode's success path is proven by that bed (`charly check run check-doctor-pa
 unit tests over the `execCommand` fake cover only the parsers, and a gate that stops at them has
 not exercised the boundary.
 
-A packaged charly binary dispatches `charly doctor` through the compiled-in provider, so an
-out-of-tree checkout's `--packaged` flag reaches a packaged binary only after charly pins the
-plugin that carries it; until then the bed runs the out-of-process plugin binary built from the
-worktree.
+A packaged charly binary serves `charly doctor` from the plugin its `scripts/host-command-plugins.txt`
+pins, so a checkout's `--packaged` flag reaches a packaged binary once that pin names a release
+carrying it; the bed runs the plugin binary built from the worktree.
 
 ## Check Groups
 
@@ -172,7 +171,7 @@ Each check shows the binary path and version when available, or an install hint 
 
 ## Source
 
-`candy/plugin-doctor/{command.go,provider.go,plugin.go}` — the compiled-in `command:doctor` plugin that OWNS the whole report: `command.go` holds `runDoctorCLI`, the check/format functions, and the `DoctorCheckResult`/`CheckGroup`/`DoctorOutput` types; `provider.go` is the `Invoke(OpRun)` surface the compiled-in dispatch calls; `plugin.go` carries `NewMeta`/`NewProvider`/`CliMain`. `hostfacts.go` collects the host facts plugin-side (the former "hostprobe" `HostBuild` seam is DELETED, K-wave K5): GPU/VFIO/device detection via peer `InvokeProvider` to `candy/plugin-gpu`'s `verb:gpu`, credential-store health via peer `InvokeProvider` to `verb:credential`'s `health` method, and the install-hint / device-description data tables as plugin-doctor's own embed.
+`candy/plugin-doctor/{command.go,run.go,plugin.go}` — the `subcommand:doctor` plugin that OWNS the whole report: `command.go` holds `runDoctorCLI`, the check/format functions, and the `DoctorCheckResult`/`CheckGroup`/`DoctorOutput` types; `run.go` is the `run` row that streams the report as stdout chunks and ends with an exit frame; `plugin.go` carries `NewServer`/`CliMain`. `hostfacts.go` collects the host facts plugin-side: GPU/VFIO probes through `api:gpu`, credential-store health through `api:credential`, and the install-hint / device-description data tables as plugin-doctor's own embed. A request for an api nothing provides is answered `unmet` and the report renders without that section.
 
 ## When to Use This Skill
 

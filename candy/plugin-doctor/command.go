@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	osexec "os/exec"
 	"slices"
@@ -17,21 +18,16 @@ import (
 	"github.com/opencharly/spec/spec"
 )
 
-// command.go — the externalized `charly doctor` command. The plugin OWNS the ENTIRE host-dependency
-// report end to end: the check list, the group orchestration, the pass/warn/fail verdicts, the human
-// + JSON formatting, the exit code, the pure host ops it runs itself (binary probes via
-// exec.LookPath / exec.Command, file reads via os.Stat / os.ReadFile), AND — since the K5 seam-death
-// of the former "hostprobe" HostBuild kind (hostfacts.go) — the GPU/VFIO/device detection (peer
-// InvokeProvider to candy/plugin-gpu's verb:gpu), credential-store health (peer InvokeProvider to
-// candy/plugin-secrets' verb:credential), and the distro/install-hint/device data tables (this
-// plugin's own embed, data.go/data.yml). There is no hidden core-command forward and no remaining
-// core HostBuild seam at all.
+// command.go — the `charly doctor` command. The plugin OWNS the ENTIRE host-dependency report end to
+// end: the check list, the group orchestration, the pass/warn/fail verdicts, the human + JSON
+// formatting, the exit code, the host operations it runs itself (binary probes via exec.LookPath /
+// exec.Command, file reads via os.Stat / os.ReadFile), and the distro/install-hint/device data tables
+// (this plugin's own embed, data.go/data.yml). The GPU/VFIO probes and the credential-store health
+// are the apis api:gpu and api:credential (hostfacts.go), which the candy lists under `use:`.
 //
-// doctor is COMPILED-IN (charly.yml compiled_plugins): its Invoke(OpRun) runs in charly's process and
-// gets the in-proc reverse channel (provider_command_external.go dispatchInProcCommand threads it),
-// which is what its sdk.Executor.InvokeProvider calls need. The out-of-process CliMain path passes a
-// nil executor, so those two peer calls degrade to zero values (see hostfacts.go) rather than
-// erroring — the report still renders, minus the two peer-plugin-backed sections.
+// The report writes to an io.Writer: the run row streams it as stdout chunks (run.go) and CliMain
+// writes it to os.Stdout. A request for an api nothing provides is answered `unmet`, and the report
+// renders without that section; CliMain has no host service, so it renders without the two sections.
 
 // execLookPath wraps os/exec.LookPath; a package var so tests swap it (mirrors core's exec_LookPath).
 var execLookPath = osexec.LookPath
@@ -85,8 +81,7 @@ type DeviceInfo struct {
 	Present     bool   `json:"present"`
 }
 
-// Distro is the HOST distribution reported by the hostprobe seam plus the core install-hint tables the
-// plugin renders hints from. The three scalar fields mirror core's Distro (no json tags → JSON keys
+// Distro is the HOST distribution plus the install-hint tables the plugin renders hints from. The three scalar fields mirror core's Distro (no json tags → JSON keys
 // ID/Name/Manager); the two maps are unexported so they never leak into --json output.
 type Distro struct {
 	ID      string
@@ -279,20 +274,32 @@ func hiveFacts(distro Distro, hw *HardwareInfo, arch string, lookPath func(strin
 // erroring outright (the GPU/credential peer calls no-op to zero values, distro/device
 // detection is plain host I/O either way), so the report still renders, just without the two
 // peer-plugin-backed sections.
-func runDoctorCLI(ctx context.Context, exec *sdk.Executor, args []string) error {
+func runDoctorCLI(ctx context.Context, exec *sdk.Executor, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "Output as JSON")
 	packaged := fs.Bool("packaged", false, "Check only the installed charly package's declared dependencies")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	return runDoctor(ctx, exec, DoctorConfig{JSON: *jsonOut, Packaged: *packaged}, out)
+}
 
+// DoctorConfig is the Go twin of #DoctorConfig: the argument definition of subcommand:doctor,
+// held in DESIGN's #RunInput.config.
+type DoctorConfig struct {
+	JSON     bool `json:"json"`
+	Packaged bool `json:"packaged"`
+}
+
+// runDoctor is the ONE report path shared by the CLI and the run row: it gathers the raw host
+// facts ONCE (hostfacts.go), then renders the report to out.
+func runDoctor(ctx context.Context, exec *sdk.Executor, cfg DoctorConfig, out io.Writer) error {
 	hr := gatherHostReport(ctx, exec, "")
 	var (
 		groups   []CheckGroup
 		hardware *HardwareInfo
 	)
-	if *packaged {
+	if cfg.Packaged {
 		// --packaged reports the installed package's declared dependencies ONLY: the host's
 		// hardware/capability section is not rendered (nor its devices counted), matching the
 		// flag's contract.
@@ -303,14 +310,14 @@ func runDoctorCLI(ctx context.Context, exec *sdk.Executor, args []string) error 
 		hardware = &hw
 	}
 
-	if *jsonOut {
-		if err := printJSON(hr.Distro, groups, hardware); err != nil {
+	if cfg.JSON {
+		if err := printJSON(out, hr.Distro, groups, hardware); err != nil {
 			return err
 		}
-	} else if err := printHuman(hr.Distro, groups, hardware); err != nil {
+	} else if err := printHuman(out, hr.Distro, groups, hardware); err != nil {
 		return err
 	}
-	if *packaged {
+	if cfg.Packaged {
 		if err := packagedFailure(groups); err != nil {
 			return err
 		}
@@ -630,8 +637,8 @@ func vmChecks(distro Distro) []DoctorCheckResult {
 	return checks
 }
 
-// vfioChecks reports host readiness for VFIO GPU passthrough, rendered from the peer verb:gpu
-// call's raw VFIO facts (the same DetectVFIO probe `charly vm gpu` consumes).
+// vfioChecks reports host readiness for VFIO GPU passthrough, rendered from the api:gpu probe's raw
+// VFIO facts (the same DetectVFIO probe `charly vm gpu` consumes).
 func vfioChecks(gpu gpuFacts) []DoctorCheckResult {
 	var rep spec.VFIOReport
 	if gpu.Vfio != nil {
@@ -1059,22 +1066,42 @@ func runHardwareChecks(hr hostReport) HardwareInfo {
 	return hw
 }
 
-func printHuman(distro Distro, groups []CheckGroup, hw *HardwareInfo) error {
-	fmt.Println("charly doctor")
-	fmt.Println("=========")
-	fmt.Printf("System: %s (%s)\n", distro.Name, managerShort(distro.Manager))
-	fmt.Println()
+// reportWriter writes the human report to the run row's output and keeps the first write
+// error, so a closed stream fails the report instead of being dropped.
+type reportWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (r *reportWriter) printf(format string, a ...any) {
+	if r.err == nil {
+		_, r.err = fmt.Fprintf(r.w, format, a...)
+	}
+}
+
+func (r *reportWriter) println(a ...any) {
+	if r.err == nil {
+		_, r.err = fmt.Fprintln(r.w, a...)
+	}
+}
+
+func printHuman(out io.Writer, distro Distro, groups []CheckGroup, hw *HardwareInfo) error {
+	rw := &reportWriter{w: out}
+	rw.println("charly doctor")
+	rw.println("=========")
+	rw.printf("System: %s (%s)\n", distro.Name, managerShort(distro.Manager))
+	rw.println()
 
 	installed, missing, warnings := 0, 0, 0
 	requiredFailed := false
 
 	for _, g := range groups {
 		groupStatus := groupStatusSymbol(g)
-		fmt.Printf("[%s] %s\n", groupStatus, g.Name)
+		rw.printf("[%s] %s\n", groupStatus, g.Name)
 
 		for _, ch := range g.Checks {
 			symbol, line := formatCheck(ch)
-			fmt.Printf("  [%s] %s\n", symbol, line)
+			rw.printf("  [%s] %s\n", symbol, line)
 			switch ch.Status {
 			case CheckOK:
 				installed++
@@ -1102,34 +1129,34 @@ func printHuman(distro Distro, groups []CheckGroup, hw *HardwareInfo) error {
 			}
 		}
 
-		fmt.Println()
+		rw.println()
 	}
 
 	// Hardware section — only in the full report; --packaged renders the package group alone.
 	deviceCount := 0
 	if hw != nil {
-		fmt.Println("[OK] Hardware & Auto-Detected Devices")
+		rw.println("[OK] Hardware & Auto-Detected Devices")
 		if hw.GPU {
-			fmt.Printf("  [+] NVIDIA GPU -- detected (%s)\n", strings.Join(hw.GPUFlags, " "))
+			rw.printf("  [+] NVIDIA GPU -- detected (%s)\n", strings.Join(hw.GPUFlags, " "))
 		} else {
-			fmt.Println("  [ ] NVIDIA GPU -- not detected")
+			rw.println("  [ ] NVIDIA GPU -- not detected")
 		}
 		if hw.AMDGPU {
 			label := "detected (--group-add keep-groups)"
 			if hw.AMDGFXVersion != "" {
 				label = fmt.Sprintf("detected gfx %s (--group-add keep-groups)", hw.AMDGFXVersion)
 			}
-			fmt.Printf("  [+] AMD GPU -- %s\n", label)
+			rw.printf("  [+] AMD GPU -- %s\n", label)
 		} else {
-			fmt.Println("  [ ] AMD GPU -- not detected")
+			rw.println("  [ ] AMD GPU -- not detected")
 		}
 
 		for _, d := range hw.Devices {
 			if d.Present {
-				fmt.Printf("  [+] %s -- %s\n", d.Path, d.Description)
+				rw.printf("  [+] %s -- %s\n", d.Path, d.Description)
 				deviceCount++
 			} else {
-				fmt.Printf("  [ ] %s -- not present\n", d.Path)
+				rw.printf("  [ ] %s -- not present\n", d.Path)
 			}
 		}
 
@@ -1140,28 +1167,31 @@ func printHuman(distro Distro, groups []CheckGroup, hw *HardwareInfo) error {
 			deviceCount++
 		}
 
-		fmt.Println()
+		rw.println()
 		if len(hw.ContainerFlags) > 0 {
-			fmt.Printf("  Containers will receive: %s\n", strings.Join(hw.ContainerFlags, " "))
+			rw.printf("  Containers will receive: %s\n", strings.Join(hw.ContainerFlags, " "))
 		} else {
-			fmt.Println("  No devices will be passed to containers")
+			rw.println("  No devices will be passed to containers")
 		}
-		fmt.Println("  Disable with: --no-auto-detect")
-		fmt.Println()
+		rw.println("  Disable with: --no-auto-detect")
+		rw.println()
 
-		fmt.Printf("Summary: %d found, %d missing, %d warnings, %d devices detected\n",
+		rw.printf("Summary: %d found, %d missing, %d warnings, %d devices detected\n",
 			installed, missing, warnings, deviceCount)
 	} else {
-		fmt.Printf("Summary: %d found, %d missing, %d warnings\n", installed, missing, warnings)
+		rw.printf("Summary: %d found, %d missing, %d warnings\n", installed, missing, warnings)
 	}
 
+	if rw.err != nil {
+		return rw.err
+	}
 	if requiredFailed {
 		return fmt.Errorf("required dependencies missing")
 	}
 	return nil
 }
 
-func printJSON(distro Distro, groups []CheckGroup, hw *HardwareInfo) error {
+func printJSON(out io.Writer, distro Distro, groups []CheckGroup, hw *HardwareInfo) error {
 	output := DoctorOutput{
 		System:   distro,
 		Groups:   groups,
@@ -1198,7 +1228,7 @@ func printJSON(distro Distro, groups []CheckGroup, hw *HardwareInfo) error {
 	}
 	output.Summary.Devices = deviceCount
 
-	enc := json.NewEncoder(os.Stdout)
+	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
 	return enc.Encode(output)
 }
@@ -1297,9 +1327,9 @@ func checkFuseAllowOther() DoctorCheckResult {
 // actual check, this one only formats a display string).
 
 // secretStorageChecks returns checks for the credential/secret storage subsystem, rendered from the
-// hostprobe seam's credential-health reply (the keyring + Secret Service probing lives in
-// candy/plugin-secrets, reached host-side via verb:credential). The config-file PERMISSIONS check is a
-// pure host op the plugin runs itself (os.Stat) against the seam-reported config path.
+// api:credential health reply (the keyring + Secret Service probing lives in candy/plugin-secrets).
+// The config-file PERMISSIONS check is a pure host op the plugin runs itself (os.Stat) against the
+// reported config path.
 func secretStorageChecks(hr hostReport) []DoctorCheckResult {
 	var checks []DoctorCheckResult
 

@@ -8,12 +8,12 @@ import (
 	pb "github.com/opencharly/spec/proto"
 )
 
-// TestNewMetaServesNonEmptySchema pins the uniform plugin contract: NewMeta's
+// TestNewServerServesNonEmptySchema pins the uniform plugin contract: NewServer's
 // Describe reply MUST carry this plugin's own non-empty CUE schema (schema_cue).
-// It FAILS without the change — before it, NewMeta passed a nil schema FS and
-// served an EMPTY schema ("there is no schema-less plugin").
-func TestNewMetaServesNonEmptySchema(t *testing.T) {
-	caps, err := NewMeta().Describe(context.Background(), &pb.Empty{})
+// A server that passed a nil schema FS would serve an EMPTY schema ("there is no
+// schema-less plugin").
+func TestNewServerServesNonEmptySchema(t *testing.T) {
+	caps, err := NewServer().Describe(context.Background(), &pb.Empty{})
 	if err != nil {
 		t.Fatalf("Describe: %v", err)
 	}

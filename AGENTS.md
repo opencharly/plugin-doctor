@@ -1,8 +1,7 @@
 # AGENTS.md — plugin-doctor
 
-Standalone plugin repo owning the externalized `charly doctor` command
-(`command:doctor`, compiled-in) plus the kernel's `verb:freshness-guard`
-preflight hook. The plugin is a Go module at `candy/plugin-doctor/` (module path
+Standalone plugin repo owning the `charly doctor` command
+(`subcommand:doctor`, served out of process as the Charly service's `run` row). The plugin is a Go module at `candy/plugin-doctor/` (module path
 `github.com/opencharly/plugin-doctor/candy/plugin-doctor`); the root `charly.yml`
 declares `discover: candy` (so the repo is a project and its candy is scanned)
 plus the `check-doctor-local` host witness bed and the
@@ -12,14 +11,12 @@ Canonical files:
 
 - `candy/plugin-doctor/charly.yml` — the `plugin-doctor:` candy entity
   (`plugin:` block, `plan:` check).
-- `candy/plugin-doctor/plugin.go` / `provider.go` — `NewProvider()` /
-  `NewMeta()` / `CliMain` and the `Invoke(OpRun)` surface.
+- `candy/plugin-doctor/plugin.go` / `run.go` — `NewServer()` / `CliMain` and
+  the `run` row that streams the report as stdout chunks and an exit frame.
 - `candy/plugin-doctor/command.go` — the `charly doctor` CLI + the check-list
   group orchestration.
-- `candy/plugin-doctor/freshness.go` — the ported `verb:freshness-guard`
-  preflight logic.
-- `candy/plugin-doctor/hostfacts.go` — the peer `verb:gpu` / `verb:credential`
-  `InvokeProvider` dispatches.
+- `candy/plugin-doctor/hostfacts.go` — the `api:gpu` / `api:credential`
+  requests.
 - `candy/plugin-doctor/data.go` / `data.yml` — the embedded install-hint /
   device / distro tables.
 - `candy/plugin-doctor/schema/doctor.cue` — the self-contained `#DoctorPlugin`.
@@ -46,7 +43,7 @@ Canonical files:
 
 - `go build ./...` in `candy/plugin-doctor/` — compile the plugin module.
 - `go test ./...` in `candy/plugin-doctor/` — the plugin's Go tests (the command,
-  data, distro, freshness, and schema-serve seams).
+  data, distro, run-row, and schema-serve seams).
 - `charly box validate` at the repo root — the structural check (the candy +
   `plugin:` block, CUE schema).
 - The merge gate is the **org-wide** `charly/pr-validator` (required check
@@ -58,28 +55,25 @@ Canonical files:
   installs the PUBLISHED charly Arch package (real `pacman -Qi charly` metadata)
   and builds this worktree's out-of-process plugin, and the bed proves
   `plugin-doctor --packaged` reads the package's real declared depends and finds
-  every one installed. A packaged charly binary itself runs `charly doctor`
-  in-proc (compiled-in), so the `--packaged` flag reaches the packaged binary
-  only after charly pins this plugin — the consumer install-test leg.
+  every one installed. A packaged charly binary serves `charly doctor` from the
+  welded plugin pinned in charly's `scripts/host-command-plugins.txt`, so the
+  `--packaged` flag reaches the packaged binary once that pin names a release
+  carrying it.
 
 ## Modify this repo
 
 - Edit the `plugin-doctor:` candy entity, the Go source, and
   `schema/doctor.cue` **together** — the schema is the served declaration
   surface.
-- Keep doctor COMPILED-IN: its `Invoke(OpRun)` needs the in-proc reverse channel
-  for the peer `verb:gpu` / `verb:credential` dispatches. Reach those peers over
-  `sdk.Executor.InvokeProvider` — never re-introduce a hidden core-command
-  forward or a core-owned host-probe seam.
-- The GPU/VFIO/device detection primitives and the credential-store health probe
-  are NOT a core dependency: this plugin reaches `candy/plugin-gpu`'s `verb:gpu`
-  and `candy/plugin-secrets`' `verb:credential` PEER-TO-PEER over
-  `sdk.Executor.InvokeProvider`, and the install-hint / distro-family /
-  device-description / device-pattern tables are this plugin's own embed
-  (`data.go` / `data.yml`). The out-of-process `CliMain` path passes a nil
-  executor, so those two peer calls degrade to zero values (the report still
-  renders, minus the two peer-plugin-backed sections); the canonical placement
-  stays compiled-in.
+- The report writes to an `io.Writer`: the `run` row streams it as stdout chunks,
+  `CliMain` writes it to stdout. Never print to `os.Stdout` from the report path.
+- The GPU/VFIO probes and the credential-store health are the apis `api:gpu` and
+  `api:credential`, listed under `use:` in the candy (D-CAP-5) and requested with
+  `sdk.Executor.Call`; an api nothing provides is answered `unmet` and its section
+  is left out. Their messages belong to the owners' modules (D-API-1): this plugin
+  never copies one. The install-hint / distro-family / device-description /
+  device-pattern tables are this plugin's own embed (`data.go` / `data.yml`).
+  `CliMain` has no host service, so it renders without those two sections.
 
 ## Landing
 

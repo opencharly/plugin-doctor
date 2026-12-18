@@ -17,17 +17,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// hostfacts.go — K5 seam-death: the FORMER "hostprobe" HostBuild kind (charly/
-// host_build_hostprobe.go) dissolved. Its "must stay core" header rested on three claims that
-// do not survive: (1) the GPU/VFIO/device detection primitives — the plugin reaches
-// candy/plugin-gpu's verb:gpu PEER-TO-PEER over InvokeProvider, the exact pattern the arbiter
-// and candy/plugin-vm already use for the same primitives (gpu_shim.go's own header documents
-// them dispatching "verb:gpu directly"); (2) the credential-store health probe — same pattern,
-// verb:credential; (3) the install-hint / device-description / distro data tables — this
-// plugin's OWN embed now (data.go/data.yml), the sidecar.go precedent (W3 adjudication item 3:
-// "the embed MOVES INTO plugin-deploy-pod, its own go:embed") applied here. Nothing here
-// crosses the process boundary except the two peer verb calls a compiled-in plugin already
-// makes elsewhere in this codebase.
+// hostfacts.go — the raw host facts the report renders: (1) the GPU/VFIO probes, requested from
+// api:gpu; (2) the credential-store health, requested from api:credential; (3) the distro identity
+// (a local os-release read), the device-glob report and the install-hint / device-description /
+// distro tables — this plugin's own embed (data.go/data.yml). The two apis are the only requests
+// that leave the process; each is a `use:` of the candy (D-CAP-5), so a request for one nothing
+// provides is answered `unmet` (D-API-2) and its section is left out.
 
 //go:embed data.yml
 var embeddedData []byte
@@ -57,8 +52,7 @@ func parseEmbeddedData() doctorDataDoc {
 // osReleasePath is the path to the os-release file, overridable for testing.
 var osReleasePath = "/etc/os-release"
 
-// detectDistro reads /etc/os-release and returns the detected distribution (ported from
-// charly/distro.go — the ONLY consumer was the "hostprobe" seam this plugin now replaces).
+// detectDistro reads /etc/os-release and returns the detected distribution.
 func detectDistro() Distro {
 	data, err := os.ReadFile(osReleasePath)
 	if err != nil {
@@ -69,7 +63,7 @@ func detectDistro() Distro {
 
 func parseOsRelease(content string) Distro {
 	d := Distro{ID: "unknown", Name: "Unknown", hints: doctorData.InstallHints, family: doctorData.DistroFamilyMap}
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		if after, ok := strings.CutPrefix(line, "ID="); ok {
 			d.ID = strings.Trim(after, "\"")
 		}
@@ -81,8 +75,7 @@ func parseOsRelease(content string) Distro {
 	return d
 }
 
-// probeDevices globs every known device pattern and attaches its human description — this
-// plugin's own copy of the former host_build_hostprobe.go loop.
+// probeDevices globs every known device pattern and attaches its human description.
 func probeDevices() []DeviceInfo {
 	var out []DeviceInfo
 	for _, pattern := range doctorData.DevicePatterns {
@@ -112,17 +105,25 @@ func vfioPciAvailable() bool {
 	return false
 }
 
-// --- GPU/VFIO detection: peer InvokeProvider to candy/plugin-gpu's verb:gpu ---------------
+// --- GPU/VFIO detection: the api:gpu the doctor uses (D-CAP-5) -----------------------------
+
+// apiGPU and apiCredential are the api keys the plugin lists under `use:` in its candy. A
+// request for a `use:`d api nothing provides is answered `unmet` and never reaches a plugin
+// (D-API-2), so the doctor proceeds without that section.
+const (
+	apiGPU        = "api:gpu"
+	apiCredential = "api:credential"
+)
 
 func gpuProbe(ctx context.Context, exec *sdk.Executor, action string, group int) spec.GpuProbeReply {
 	if exec == nil {
 		return spec.GpuProbeReply{}
 	}
-	inJSON, err := json.Marshal(spec.GpuProbeInput{Action: action, Group: group})
+	in, err := sdk.NewCallInput(spec.GpuProbeInput{Action: action, Group: group})
 	if err != nil {
 		return spec.GpuProbeReply{}
 	}
-	resJSON, err := exec.InvokeProvider(ctx, "verb", "gpu", sdk.OpRun, inJSON, nil, sdk.InvokeProviderOpts{})
+	resJSON, err := exec.Call(ctx, apiGPU, in)
 	if err != nil {
 		return spec.GpuProbeReply{}
 	}
@@ -134,7 +135,7 @@ func gpuProbe(ctx context.Context, exec *sdk.Executor, action string, group int)
 }
 
 // gpuFacts is the subset of GPU/VFIO facts the doctor report renders, gathered via a handful of
-// peer verb:gpu calls (mirrors the former hostBuildHostProbe body one-for-one).
+// api:gpu requests.
 type gpuFacts struct {
 	GPU              bool
 	AMDGPU           bool
@@ -185,13 +186,11 @@ func gatherGPUFacts(ctx context.Context, exec *sdk.Executor, engine string) gpuF
 	return f
 }
 
-// --- Credential-store health: peer InvokeProvider to candy/plugin-secrets' verb:credential ---
+// --- Credential-store health: the api:credential the doctor uses (D-CAP-5) ------------------
 
-// credentialHealthInput / credentialHealthReply are the verb:credential `health` wire forms —
-// byte-compatible with charly/credential_plugin.go's copy and candy/plugin-secrets/
-// verb_credential.go's own. A fourth small hand copy, not a new pattern (see
-// sdk/deploykit/credential_executor.go's header: "process-boundary wire shapes are not worth a
-// cross-module import for a 3-field struct" — this one carries the Health payload instead).
+// credentialHealthInput / credentialHealthReply are the api:credential `health` request and
+// reply. The messages are the owner's (D-API-1): plugin-secrets defines them in its own module
+// when it serves the api, and this plugin imports that definition then (D-SCH-2).
 type credentialHealthInput struct {
 	Method string `json:"method"`
 }
@@ -205,15 +204,14 @@ func gatherCredentialHealth(ctx context.Context, exec *sdk.Executor) (*spec.Cred
 	if exec == nil {
 		return nil, "no host reverse channel"
 	}
-	inJSON, err := json.Marshal(credentialHealthInput{Method: "health"})
+	in, err := sdk.NewCallInput(credentialHealthInput{Method: "health"})
 	if err != nil {
 		return nil, err.Error()
 	}
-	resJSON, err := exec.InvokeProvider(ctx, "verb", "credential", sdk.OpRun, inJSON, nil, sdk.InvokeProviderOpts{})
+	resJSON, err := exec.Call(ctx, apiCredential, in)
 	if err != nil {
 		return nil, fmt.Sprintf(
-			"credential plugin (verb:credential) did not connect — install candy/plugin-secrets "+
-				"alongside charly (/usr/lib/charly/plugins) or run from a project composing it: %v", err)
+			"credential api (%s) is not provided — declare candy/plugin-secrets in the project's plugin: list: %v", apiCredential, err)
 	}
 	var reply credentialHealthReply
 	if len(resJSON) > 0 {
@@ -238,9 +236,7 @@ func hostConfigPath() string {
 	return p
 }
 
-// hostReport bundles every raw host fact the doctor report renders — the direct replacement
-// for the former "hostprobe" HostBuild seam's spec.HostProbeReply wire reply, now gathered
-// entirely plugin-side.
+// hostReport bundles every raw host fact the doctor report renders.
 type hostReport struct {
 	Distro        Distro
 	Devices       []DeviceInfo
@@ -252,10 +248,10 @@ type hostReport struct {
 
 // gatherHostReport is the doctor report's single entry point for every raw host fact: distro
 // identity (local os-release read), the device-glob report (local, this plugin's own embed),
-// GPU/VFIO detection (peer InvokeProvider to candy/plugin-gpu), credential-store health (peer
-// InvokeProvider to candy/plugin-secrets), and the runtime config path (direct hostenv call).
+// GPU/VFIO detection (api:gpu), credential-store health (api:credential), and the runtime config
+// path (direct hostenv call).
 // exec is nil on the out-of-process CliMain path — every leg here degrades gracefully (see
-// gpuProbe/gatherCredentialHealth), mirroring the former shims' best-effort semantics.
+// gpuProbe/gatherCredentialHealth).
 func gatherHostReport(ctx context.Context, exec *sdk.Executor, engine string) hostReport {
 	cred, credErr := gatherCredentialHealth(ctx, exec)
 	return hostReport{

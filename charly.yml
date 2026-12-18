@@ -17,7 +17,7 @@ check-doctor-app:
         description: |-
             Minimal kind:local template for the check-doctor-local bed — composes the
             command-only candy/plugin-doctor (no install content) so the bed exercises the
-            externalized `charly doctor` CLI host-side.
+            `charly doctor` CLI host-side.
         candy:
             - plugin-doctor
 check-doctor-local:
@@ -27,9 +27,9 @@ check-doctor-local:
         disposable: true
         lifecycle: dev
         description: >-
-            Sole proof of the externalized `charly doctor` COMMAND (candy/plugin-doctor, command:doctor), the fifth welded-command externalization in the core-externalization program. A disposable kind:local deploy on host: local runs `charly doctor` host-side: doctor is COMPILED-IN and OWNS the whole report; its Invoke(OpRun) dispatches in-proc and reaches the genuine host-hardware facts it can't hold (the GPU/VFIO/device detection primitives + credentialHealth + the core install-hint/device tables) over the generic "hostprobe" HostBuild seam, which returns RAW FACTS ONLY. The command exits 0 and prints the host-dependency report — including the "Container Engine" group header — proving the externalized command + the hostprobe seam end-to-end.
+            Sole proof of the `charly doctor` command (candy/plugin-doctor, subcommand:doctor). A disposable kind:local deploy on host: local runs `charly doctor` host-side: the plugin OWNS the whole report and serves it through the run row, requesting the host facts it cannot hold from api:gpu and api:credential. The command exits 0 and prints the host-dependency report — including the "Container Engine" group header — proving the run row and the report end-to-end.
         plan:
-            - check: command=charly doctor exits 0 and prints the host-dependency report (proving the externalized doctor command owns the report + reaches the genuine host facts over the "hostprobe" HostBuild seam)
+            - check: command=charly doctor exits 0 and prints the host-dependency report (proving the doctor plugin owns the report and serves it through the run row)
               id: doctor-runs
               exit_status: 0
               stdout:
@@ -46,15 +46,12 @@ check-doctor-local:
 # ---------------------------------------------------------------------------
 # The live success path the unit fake cannot prove.
 #
-# doctor is compiled into the charly binary (charly/charly.yml compiled_plugins), so a PACKAGED
-# charly dispatches `charly doctor` in-proc and cannot yet reach this worktree's `--packaged`
-# flag: the consumer leg (charly pins this plugin, releases, and the four pinned distro
-# install-tests switch to `charly doctor --packaged`) is what runs the packaged binary WITH the
-# mode. Until that pin moves, the mode's own boundary is still provable live: this image installs
-# the PUBLISHED charly Arch package (real `pacman -Qi charly` metadata + real declared depends)
-# and builds the out-of-process doctor plugin FROM THIS WORKTREE, and the bed below runs that
-# binary's `--packaged` against the real package manager — the same runDoctorCLI path the
-# compiled-in placement calls.
+# charly serves `charly doctor` from the plugin its host-command pins name, so a PACKAGED charly
+# reaches this worktree's `--packaged` flag only once that pin names a release carrying it. The
+# mode's own boundary is provable live: this image installs the PUBLISHED charly Arch package
+# (real `pacman -Qi charly` metadata + real declared depends) and builds the out-of-process doctor
+# plugin FROM THIS WORKTREE, and the bed below runs that binary's `--packaged` against the real
+# package manager.
 # ---------------------------------------------------------------------------
 # The build steps live in a CANDY composed into the image (the `charly-dev` pattern): an
 # image entity's own plan is baked for the check run, while a composed candy's plan emits the

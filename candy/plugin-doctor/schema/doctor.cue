@@ -1,34 +1,36 @@
-// plugin-doctor's OWN self-contained CUE schema — the plugin's declaration
-// surface, used two ways exactly like every other plugin's schema (there is
-// no schema-less plugin):
+// plugin-doctor's OWN self-contained CUE schema — the SINGLE SOURCE for this plugin's served
+// declaration surface (there is no schema-less plugin: every plugin ships a non-empty schema
+// over Describe).
 //
-//  1. SERVE over Describe — the host splices `base ++ plugin` at the load gate, so the
-//     plugin's declarations travel WITH it and a self-contained schema that will not
-//     splice is a LOUD load failure.
-//  2. DOCUMENT the plugin's published surface — the reference site's per-plugin page is
-//     rendered from its providers, this schema, and the candy description.
+// SELF-CONTAINED and PACKAGE-LESS: it references no base def and carries no package clause, so
+// it compiles STANDALONE — the property the SDK's serve-side compile needs and the property that
+// lets the host splice `base ++ plugin` at the load gate; a self-contained schema that will not
+// splice is a LOUD load failure.
 //
-// command:doctor's authored input is its pass-through CLI grammar (the OpRun `{args:
-// [...]}` envelope) and verb:freshness-guard is invoked by the kernel's preflight phase,
-// so this schema DOCUMENTS both capability contracts rather than a structured
-// plugin_input. SELF-CONTAINED: it references no base def, so it compiles STANDALONE
-// (the property that lets the SDK compile it serve-side).
+// It DOCUMENTS the `subcommand: doctor` contract and its argument definition (#DoctorConfig, the
+// `config` field of DESIGN's #RunInput, §4.2, S10).
+//
+// #DoctorConfig is the argument definition of subcommand:doctor: every field is one flag. An
+// absent flag takes its declared default.
+#DoctorConfig: {
+	json:     bool | *false // output the report as JSON
+	packaged: bool | *false // check only the installed charly package's declared dependencies
+}
+
 #DoctorPlugin: {
-	// The declared capability words (the plugin.providers surface) — the command:doctor
-	// CLI plus the verb:freshness-guard preflight hook — recorded here as part of the
-	// plugin's published declaration surface.
-	providers: [...string]
+	// The subcommand word the plugin serves.
+	subcommand: "doctor"
 
-	// The command word the plugin serves.
-	command: "doctor"
+	// The run row's argument definition (#RunInput.config).
+	config: #DoctorConfig
 
-	// The verb word the kernel's preflight phase invokes.
-	verb: "freshness-guard"
+	// The apis the report uses, listed under `use:` in the candy (D-CAP-5): a request for one
+	// nothing provides is answered `unmet`, and the report renders without that section.
+	use: api: {
+		gpu:        string & !=""
+		credential: string & !=""
+	}
 
-	// What the command does, in one line (the public-docs surface).
+	// The run row's contract, in one line (the public-docs surface).
 	contract: string & !=""
-
-	// The configuration surface: env var names the plugin reads, recorded here as part
-	// of the plugin's published declaration surface.
-	config?: [string]: string
 }

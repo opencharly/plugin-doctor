@@ -9,11 +9,11 @@ import (
 // -ldflags '-X github.com/opencharly/plugin-doctor/candy/plugin-doctor.wantCalver=...'.
 var wantCalver = "(devel)"
 
-// TestNewMetaDerivedCalver is the shipped C11 assertion for the derived plugin identity: NewMeta
-// (no FromModule) emits the builder-injected PluginVersion when present, else the documented
+// TestNewServerDerivedCalver is the shipped C11 assertion for the derived plugin identity: NewServer
+// emits the builder-injected PluginVersion when present, else the documented
 // (devel) value. A tree that hard-codes the Calver literal fails this assertion.
-func TestNewMetaDerivedCalver(t *testing.T) {
-	c, err := NewMeta().Describe(context.Background(), nil)
+func TestNewServerDerivedCalver(t *testing.T) {
+	c, err := NewServer().Describe(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("Describe: %v", err)
 	}
