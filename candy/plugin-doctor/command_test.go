@@ -1,9 +1,9 @@
 package doctor
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,27 +11,6 @@ import (
 
 	"github.com/opencharly/sdk/deploykit"
 )
-
-// captureStdout runs fn with os.Stdout redirected to a pipe and returns what it wrote.
-func captureStdout(t *testing.T, fn func()) string {
-	t.Helper()
-	old := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = w
-	defer func() { os.Stdout = old }()
-	fn()
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(out)
-}
 
 func TestCheckBinaryFound(t *testing.T) {
 	orig := execLookPath
@@ -245,11 +224,11 @@ func TestPackagedReportOmitsHardware(t *testing.T) {
 		Checks:   []DoctorCheckResult{{Name: "glibc", Status: CheckOK, Detail: "installed"}},
 	}}
 
-	packaged := captureStdout(t, func() {
-		if err := printHuman(d, groups, nil); err != nil {
-			t.Errorf("printHuman: %v", err)
-		}
-	})
+	var packagedOut bytes.Buffer
+	if err := printHuman(&packagedOut, d, groups, nil); err != nil {
+		t.Errorf("printHuman: %v", err)
+	}
+	packaged := packagedOut.String()
 	for _, forbidden := range []string{"Hardware & Auto-Detected Devices", "NVIDIA GPU", "AMD GPU", "devices detected", "/dev/kvm"} {
 		if strings.Contains(packaged, forbidden) {
 			t.Errorf("packaged report must not render %q:\n%s", forbidden, packaged)
@@ -261,12 +240,12 @@ func TestPackagedReportOmitsHardware(t *testing.T) {
 		}
 	}
 
-	full := captureStdout(t, func() {
-		hw := &HardwareInfo{Devices: []DeviceInfo{{Path: "/dev/kvm", Description: "KVM virtualization", Present: true}}}
-		if err := printHuman(d, groups, hw); err != nil {
-			t.Errorf("printHuman: %v", err)
-		}
-	})
+	var fullOut bytes.Buffer
+	hw := &HardwareInfo{Devices: []DeviceInfo{{Path: "/dev/kvm", Description: "KVM virtualization", Present: true}}}
+	if err := printHuman(&fullOut, d, groups, hw); err != nil {
+		t.Errorf("printHuman: %v", err)
+	}
+	full := fullOut.String()
 	if !strings.Contains(full, "Hardware & Auto-Detected Devices") || !strings.Contains(full, "devices detected") {
 		t.Errorf("the full report must still render the hardware section:\n%s", full)
 	}
