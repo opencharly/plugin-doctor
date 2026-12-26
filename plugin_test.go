@@ -90,11 +90,15 @@ func TestDoctorNamesThePackagesThisHostLacks(t *testing.T) {
 	doctor := plugintest.Start(t, "./cmd/serve", core{stored: map[string]string{`{"plugin_package":{}}`: `{"plugin_package":{
 		"opencharly/plugin-a":{"package":["bash","no-such-package"]},
 		"opencharly/plugin-b":{"package":["no-such-package"]},
-		"opencharly/plugin-c":{"package":[]}}}`}})
-	if got, want := said(t, doctor, `{}`, "text"), "opencharly/plugin-a: this host lacks no-such-package\nopencharly/plugin-b: this host lacks no-such-package\nSummary: 2 needed OS packages, 1 missing\n"; got != want {
+		"opencharly/plugin-c":{"package":[]},
+		"opencharly/plugin-d":{"package":["nor-this"]},
+		"opencharly/plugin-e":{"package":["nor-this"]},
+		"opencharly/plugin-f":{"package":["nor-this"]}}}`}})
+	if got, want := said(t, doctor, `{}`, "text"), "opencharly/plugin-a: this host lacks no-such-package\nopencharly/plugin-b: this host lacks no-such-package\n"+
+		"opencharly/plugin-d: this host lacks nor-this\nopencharly/plugin-e: this host lacks nor-this\nopencharly/plugin-f: this host lacks nor-this\nSummary: 3 needed OS packages, 2 missing\n"; got != want {
 		t.Errorf("%s\nwant\n%s", got, want)
 	}
-	if got, want := said(t, doctor, `{}`, "json"), `{"plugin":{"opencharly/plugin-a":{"package":["bash","no-such-package"],"missing":["no-such-package"]},"opencharly/plugin-b":{"package":["no-such-package"],"missing":["no-such-package"]},"opencharly/plugin-c":{"package":[],"missing":[]}}}`+"\n"; got != want {
+	if got, want := said(t, doctor, `{}`, "json"), `{"plugin":{"opencharly/plugin-a":{"package":["bash","no-such-package"],"missing":["no-such-package"]},"opencharly/plugin-b":{"package":["no-such-package"],"missing":["no-such-package"]},"opencharly/plugin-c":{"package":[],"missing":[]},"opencharly/plugin-d":{"package":["nor-this"],"missing":["nor-this"]},"opencharly/plugin-e":{"package":["nor-this"],"missing":["nor-this"]},"opencharly/plugin-f":{"package":["nor-this"],"missing":["nor-this"]}}}`+"\n"; got != want {
 		t.Errorf("%s\nwant\n%s", got, want)
 	}
 }

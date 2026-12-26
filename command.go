@@ -68,20 +68,19 @@ func packages(ctx context.Context, core *sdk.Executor) (hostReport, error) {
 	for repo, plugin := range needed {
 		report.Plugin[repo] = pluginReport{
 			Package: plugin.Package,
-			Missing: slices.DeleteFunc(append([]spec.OsPackage{}, plugin.Package...), func(p spec.OsPackage) bool { return !slices.Contains(missing, p) }),
+			Missing: slices.DeleteFunc(slices.Clone(plugin.Package), func(p spec.OsPackage) bool { return !slices.Contains(missing, p) }),
 		}
 	}
 	return report, nil
 }
 
-// needs are the packages of all plugins, each one once.
+// needs are the packages of all plugins.
 func needs(plugins spec.PluginPackageSet) []spec.OsPackage {
 	var all []spec.OsPackage
 	for _, plugin := range plugins {
 		all = append(all, plugin.Package...)
 	}
-	slices.Sort(all)
-	return slices.Compact(all)
+	return all
 }
 
 func (r hostReport) text(out io.Writer) error {
