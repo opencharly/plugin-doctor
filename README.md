@@ -1,52 +1,35 @@
 # plugin-doctor
 
-The `charly doctor` host-dependency-status surface for OpenCharly — the
-externalized command plugin (`command:doctor`, compiled-in) plus the kernel's
-`verb:freshness-guard` preflight hook.
-
-The plugin owns the command end to end: the flag grammar (`--json`), the entire
-check list + group orchestration (container engine / build infra / service
-management / VMs / VFIO / encrypted storage / secret storage / tunnels / merge &
-registry / shell & TTY / podman machine), the pass/warn/fail verdicts, the human
-+ JSON report formatting, the exit code, AND the pure host ops it runs itself
-(binary probes, file reads).
+The command `charly doctor`: what this host lacks for charly.
 
 ## What it provides
 
-| Capability | Surface |
-|---|---|
-| `command:doctor` | the `charly doctor` CLI |
-| `verb:freshness-guard` | the kernel's preflight-phase freshness check |
+- `subcommand:doctor`: the OS packages the plugins need and this host does not have, or the host needs and uses of one
+  node.
 
-## How to use it
+## Use it
 
-The command is compiled in — no candy composition is needed:
+The command is built into charly.
 
-```bash
-charly doctor
-charly doctor --json
+```console
+$ charly doctor
+opencharly/plugin-vm: this host lacks qemu-img
+Summary: 14 needed OS packages, 1 missing
+
+$ charly doctor web
+granted device: kvm (web)
+goes without gpu: any (layer-cuda)
+Summary: 1 granted, 1 uses it goes without, 0 needs this host cannot grant
 ```
 
-`charly doctor` exits 0 and prints the host-dependency report (or exits non-zero
-when a required dependency is missing); `--json` emits the same report as JSON.
+`--format json` gives the same to a program. Neither report installs or changes anything.
 
-## Layout
+Full reference: https://opencharly.ai/reference/plugin/github-com-opencharly-plugin-doctor/plugin-doctor/
 
-- `candy/plugin-doctor/` — the plugin module: `plugin.go` (the provider +
-  `NewProvider()` / `NewMeta()` / `CliMain`), `provider.go` (the `Invoke(OpRun)`
-  path), `command.go` (the CLI + check orchestration), `freshness.go` (the
-  ported `verb:freshness-guard` logic), `hostfacts.go` (the peer-plugin
-  dispatches), `data.go` / `data.yml` (the embedded tables), `schema/doctor.cue`
-  (the self-contained `#DoctorPlugin`), the Go tests, `cmd/serve/main.go`.
-- `charly.yml` — the root project manifest (`discover: candy`) plus the
-  `check-doctor-local` disposable local bed.
-- `.github/workflows/tag-on-merge.yml` — the CalVer tag at every merge commit.
+## OpenCharly
 
-## Related
+**The hive coding tool for you and your agents.**
 
-- Owning skill: `/charly-core:charly-doctor` — the host-dependency checker and
-  hardware detector for `charly doctor`, projected from this candy's own `skill:`
-  entity; the body is `.agents/skills/charly-doctor/SKILL.md`.
-- `/charly-internals:plugin` — the plugin/provider model, including the `command`
-  and `verb` provider classes.
-- [`opencharly/charly`](https://github.com/opencharly/charly) — the charly CLI.
+- Documentation: https://opencharly.ai
+- Development happens in the [opencharly/opencharly](https://github.com/opencharly/opencharly) umbrella: its README is the development setup, its `AGENTS.md` is the rulebook.
+- Issues: file them in this repository, through the org issue form.
