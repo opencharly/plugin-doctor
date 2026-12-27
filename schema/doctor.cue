@@ -1,4 +1,4 @@
-package doctor
+package schema
 
 import "github.com/opencharly/spec/schema"
 
