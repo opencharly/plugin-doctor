@@ -2,13 +2,11 @@ module github.com/opencharly/plugin-doctor
 
 go 1.27.5
 
-replace github.com/opencharly/sdk => /var/tmp/hfu/sdkint.YsXy/sdk
-
-replace github.com/opencharly/spec => /home/atrawog/coder/c03/opencharly/.worktrees/hop-grant/spec
+replace github.com/opencharly/sdk => /home/atrawog/coder/c03/opencharly/.worktrees/hop-run-command/sdk
 
 require (
 	github.com/opencharly/sdk v0.0.0-00010101000000-000000000000
-	github.com/opencharly/spec v0.2026360.700
+	github.com/opencharly/spec v0.2026361.404
 	google.golang.org/grpc v1.86.0
 )
 
