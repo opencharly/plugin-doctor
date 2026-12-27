@@ -50,6 +50,9 @@ func packages(ctx context.Context, core *sdk.Executor) (hostReport, error) {
 	if err != nil {
 		return hostReport{}, err
 	}
+	if value.PluginPackage == nil {
+		return hostReport{}, callerror.Errorf("internal", "core answered with no `plugin_package`")
+	}
 	needed := *value.PluginPackage
 	missing, err := ospackage.Missing(ctx, needs(needed))
 	if err != nil {
