@@ -8,7 +8,7 @@ plugin-doctor:
     provide:
         subcommand: {doctor: {}}
     need:
-        host: {get: {}, project: {}}
+        host: {plugin_package: {}, grant: {}, project: {}}
 
 charly-doctor-skill:
     skill:
