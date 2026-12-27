@@ -1,9 +1,7 @@
 repo: opencharly/plugin-doctor
 
 plugin-doctor:
-    description: |-
-        The command `doctor`: the OS packages the plugins need and this host lacks, and the host needs and uses of a
-        node.
+    description: "The command `doctor`: the OS packages the plugins need and this host lacks."
     module: github.com/opencharly/plugin-doctor
     provide:
         subcommand: {doctor: {}}

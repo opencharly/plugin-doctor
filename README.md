@@ -4,25 +4,17 @@ The command `charly doctor`: what this host lacks for charly.
 
 ## What it provides
 
-- `subcommand:doctor`: the OS packages the plugins need and this host does not have, or the host needs and uses of one
-  node.
+- `subcommand:doctor`: the OS packages the plugins need and this host does not have.
 
 ## Use it
-
-The command is built into charly.
 
 ```console
 $ charly doctor
 opencharly/plugin-vm: this host lacks qemu-img
 Summary: 14 needed OS packages, 1 missing
-
-$ charly doctor web
-granted device: kvm (web)
-goes without gpu: any (layer-cuda)
-Summary: 1 granted, 1 uses it goes without, 0 needs this host cannot grant
 ```
 
-`--format json` gives the same to a program. Neither report installs or changes anything.
+`--format json` gives the same to a program. It installs and changes nothing.
 
 Full reference: https://opencharly.ai/reference/plugin/github-com-opencharly-plugin-doctor/plugin-doctor/
 

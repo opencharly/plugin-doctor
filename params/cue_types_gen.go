@@ -8,21 +8,8 @@ import (
 
 // Report what this host lacks.
 //
-// Without a node it names each OS package that a plugin needs and this host does not have, and installs none. With one
-// it names every host need and use of the node, and for a deployment whether this host can grant it.
-type DoctorSubcommand struct {
-	Deadline string `yaml:"deadline,omitempty" json:"deadline"`
-
-	Mutates bool `yaml:"mutates,omitempty" json:"mutates"`
-
-	Argument DoctorArgument `yaml:"argument,omitempty" json:"argument"`
-
-	Place []any/* CUE closed list */ `yaml:"place,omitempty" json:"place"`
-
-	Rest spec.ArgumentName `yaml:"rest,omitempty" json:"rest,omitempty"`
-}
+// It names each OS package that a plugin needs and this host does not have, and installs none.
+type DoctorSubcommand spec.CommandRow
 
 type DoctorArgument struct {
-	// The deployment, box or candy to report on.
-	Node spec.Ref `yaml:"node,omitempty" json:"node,omitempty"`
 }

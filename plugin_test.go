@@ -17,19 +17,17 @@ func TestTheRepositorySaysWhatThePluginDescribes(t *testing.T) {
 	plugintest.Repository(t, plugintest.Start(t, "./cmd/serve", nil))
 }
 
-func TestTheCommandTakesANode(t *testing.T) {
+func TestTheCommandTakesNoArgument(t *testing.T) {
 	plugintest.Schema(t, map[string]map[string]bool{"#DoctorArgument": {
-		`{}`:                         true,
-		`{"node":"web"}`:             true,
-		`{"node":"--web"}`:           false,
-		`{"node":"web","json":true}`: false,
+		`{}`:            true,
+		`{"json":true}`: false,
 	}})
 }
 
-// core answers what a test gives it, by the store's key and by the identity asked for.
+// core answers what a test gives it, by the store's key.
 type core struct {
 	pb.UnimplementedCharlyServer
-	stored, resolved map[string]string
+	stored map[string]string
 }
 
 func (c core) Get(_ context.Context, in *pb.GetInput) (*pb.GetOutput, error) {
@@ -38,14 +36,6 @@ func (c core) Get(_ context.Context, in *pb.GetInput) (*pb.GetOutput, error) {
 		return nil, callerror.Errorf("denied", "%s", in.GetGet())
 	}
 	return &pb.GetOutput{Get: []byte(value)}, nil
-}
-
-func (c core) Project(_ context.Context, in *pb.ProjectInput) (*pb.ProjectOutput, error) {
-	value, ok := c.resolved[string(in.GetProject())]
-	if !ok {
-		return nil, callerror.Errorf("not_found", "no node %s", in.GetProject())
-	}
-	return &pb.ProjectOutput{Project: []byte(value)}, nil
 }
 
 // said is what `charly doctor` prints for its config, or the error it ends with.
@@ -100,27 +90,5 @@ func TestDoctorNamesThePackagesThisHostLacks(t *testing.T) {
 	}
 	if got, want := said(t, doctor, `{}`, "json"), `{"plugin":{"opencharly/plugin-a":{"package":["bash","no-such-package"],"missing":["no-such-package"]},"opencharly/plugin-b":{"package":["no-such-package"],"missing":["no-such-package"]},"opencharly/plugin-c":{"package":[],"missing":[]},"opencharly/plugin-d":{"package":["nor-this"],"missing":["nor-this"]},"opencharly/plugin-e":{"package":["nor-this"],"missing":["nor-this"]},"opencharly/plugin-f":{"package":["nor-this"],"missing":["nor-this"]}}}`+"\n"; got != want {
 		t.Errorf("%s\nwant\n%s", got, want)
-	}
-}
-
-func TestDoctorReportsTheNeedsOfANode(t *testing.T) {
-	doctor := plugintest.Start(t, "./cmd/serve", core{
-		stored: map[string]string{`{"grant":{"identity":"web"}}`: `{"grant":{
-			"item":[{"need":"device: kvm","grant":{},"node":"web"}],
-			"unbound":[{"need":"gpu: any","node":"layer-cuda"}],
-			"unmet":[{"need":"privilege: rootful","node":"web"}]}}`},
-		resolved: map[string]string{`{"identity":"base"}`: `{"kind":"candy","digest":"sha256:` + strings.Repeat("0", 64) + `","value":{"need":{"device":{"kvm":{}}},"use":{"gpu":{"any":{}},"env":{"B":{},"A":{}}}}}`},
-	})
-	for node, want := range map[string]string{
-		"web":  "granted device: kvm (web)\ngoes without gpu: any (layer-cuda)\ncannot grant privilege: rootful (web)\nSummary: 1 granted, 1 uses it goes without, 1 needs this host cannot grant\n",
-		"base": "needs device: kvm\nuses env: A\nuses env: B\nuses gpu: any\nSummary: 1 needs, 3 uses\n",
-		"none": "no node",
-	} {
-		if got := said(t, doctor, `{"node":"`+node+`"}`, "text"); !strings.Contains(got, want) {
-			t.Errorf("%s: %s\nwant\n%s", node, got, want)
-		}
-	}
-	if got := said(t, doctor, `{"node":"base"}`, "json"); got != `{"need":{"device":{"kvm":{}}},"use":{"env":{"A":{},"B":{}},"gpu":{"any":{}}}}`+"\n" {
-		t.Error(got)
 	}
 }
