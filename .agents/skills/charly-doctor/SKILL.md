@@ -20,8 +20,11 @@ charly doctor --format json         # the same, for a program
 | `<repository>: this host lacks <packages>` | a plugin that runs here needs packages that are not installed | install them with the package manager of the host |
 | `Summary: <n> needed OS packages, <m> missing` | the count over all plugins, each package once | nothing, when `<m>` is 0 |
 
-The exit status is 0 when the report was made, whatever it says. A check that wants a complete host looks for
-` 0 missing` in the summary.
+The packages have the names of this host's distribution. The exit status is 0 when the report was made, whatever it
+says, so a check that wants a complete host reads the summary: `charly doctor | grep -qF ' 0 missing'`.
+
+A program reads `{"plugin": {"<repository>": {"package": […], "missing": […]}}}`: for each plugin all packages it needs,
+and those of them that are not installed.
 
 ## When it goes wrong
 
