@@ -3,7 +3,7 @@ module github.com/opencharly/plugin-doctor
 go 1.27.5
 
 require (
-	github.com/opencharly/sdk v0.0.0-00010101000000-000000000000
+	github.com/opencharly/sdk v0.2026361.507
 	github.com/opencharly/spec v0.2026361.404
 	google.golang.org/grpc v1.86.0
 )
