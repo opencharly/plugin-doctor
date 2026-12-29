@@ -3,8 +3,8 @@ module github.com/opencharly/plugin-doctor
 go 1.27.5
 
 require (
-	github.com/opencharly/sdk v0.2026361.605
-	github.com/opencharly/spec v0.2026361.612
+	github.com/opencharly/sdk v0.2026363.1759
+	github.com/opencharly/spec v0.2026363.1807
 )
 
 require (

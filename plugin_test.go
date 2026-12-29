@@ -95,7 +95,7 @@ func TestDoctorNamesThePackagesThisHostLacks(t *testing.T) {
 
 func TestAnAnswerWithoutThePackagesIsAnError(t *testing.T) {
 	doctor := plugintest.Start(t, "./cmd/serve", core{stored: map[string]string{`{"plugin_package":{}}`: `{}`}})
-	if got, want := said(t, doctor, `{}`, "text"), "internal: core answered with no `plugin_package`"; !strings.Contains(got, want) {
+	if got, want := said(t, doctor, `{}`, "text"), "it has no `plugin_package`, which was asked for"; !strings.Contains(got, want) {
 		t.Errorf("%s, want %s", got, want)
 	}
 }
